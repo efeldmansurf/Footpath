@@ -62,7 +62,7 @@ const suggest=()=>{$('days').value=Math.min(14,Math.max(1,Math.ceil(Q.filter(isA
 $('file').onchange=async e=>{const f=e.target.files[0];if(!f)return;try{if(/csv$/i.test(f.name)){await fromCSV(await f.text());e.target.value='';return}if(/json$/i.test(f.name)){finish(...fromJSON(JSON.parse(await f.text())));e.target.value='';return}let text;if(/kmz$/i.test(f.name)){const z=await JSZip.loadAsync(f);text=await z.file(/\.kml$/i)[0].async('string')}else text=await f.text();
  const x=new DOMParser().parseFromString(text,'text/xml'),get=(n,t)=>n.getElementsByTagName(t)[0]?.textContent.trim()||'';let other=0;const found=[];
  for(const m of x.getElementsByTagName('Placemark')){const pt=m.getElementsByTagName('Point')[0];if(!pt){other++;continue}const[lo,la]=get(pt,'coordinates').split(',').map(Number);if(!isFinite(la)||!isFinite(lo))continue;
-  const folder=m.parentNode.nodeName=='Folder'?get(m.parentNode,'name'):'',n=get(m,'name')||'Unnamed place';let k=guess(folder);if(k=='sight')k=guess(n+' '+get(m,'description'));found.push({n,la,lo,k,folder})}
+  const folder=m.parentNode.nodeName=='Folder'?get(m.parentNode,'name'):'',n=get(m,'name')||'Unnamed place';let k=guess(folder);if(k=='sight')k=guess(n+' '+get(m,'description'));found.push({n,la,lo,k,folder,d:note(n,get(m,'description'))})}
  finish(found,other)}catch(err){$('msg').textContent='That file couldn’t be read. Choose a CSV, KML, KMZ or JSON file.'}e.target.value=''};
 function parseCSV(t){const rows=[[]];let v='',q=false;t=t.replace(/^\uFEFF/,'');const d=(t.split('\n')[0].match(/;/g)||[]).length>(t.split('\n')[0].match(/,/g)||[]).length?';':',';
  for(let i=0;i<t.length;i++){const c=t[i];if(q){if(c!='"')v+=c;else if(t[i+1]=='"'){v+='"';i++}else q=false}else if(c=='"'&&!v)q=true;else if(c==d){rows.at(-1).push(v);v=''}else if(c=='\n'){rows.at(-1).push(v);v='';rows.push([])}else if(c!='\r')v+=c}
@@ -74,7 +74,7 @@ async function fromCSV(text){const rows=parseCSV(text),h=rows.findIndex(r=>r.som
  for(const r of rows.slice(h+1)){let n=col(r,'title','name','place','place name');if(!n)continue;if(/^\d+°/.test(n))n=col(r,'note','comment')||n;
   const folder=col(r,'category','type','folder','list'),url=col(r,'url','link'),m=url.match(/!3d(-?[\d.]+)!4d(-?[\d.]+)/)||url.match(/(?:\/search\/|[?&](?:q|query)=)(-?\d+\.\d+),(?:\+|%20)?(-?\d+\.\d+)/);
   let k=guess(folder);if(k=='sight')k=guess(n+' '+col(r,'note','description','comment'));
-  const id=url.match(/!1s(0x[0-9a-f]+):0x/i),at=m?[m[1],m[2]]:id?cell(id[1]):[],a=col(r,'latitude','lat')||at[0],o=col(r,'longitude','lng','lon')||at[1],p={n,k,folder,la:a?+a:NaN,lo:o?+o:NaN};
+  const id=url.match(/!1s(0x[0-9a-f]+):0x/i),at=m?[m[1],m[2]]:id?cell(id[1]):[],a=col(r,'latitude','lat')||at[0],o=col(r,'longitude','lng','lon')||at[1],p={n,k,folder,d:note(n,col(r,'note','description','comment')),la:a?+a:NaN,lo:o?+o:NaN};
   (Math.abs(p.la)<=90&&Math.abs(p.lo)<=180?found:need).push(p)}
  let missed=need.length;const city=$('city').value.trim();
  if(need.length&&sample){if(!city){$('msg').textContent='This CSV has places without coordinates. Type the city or area above, then choose the file again.';return}
@@ -82,9 +82,13 @@ async function fromCSV(text){const rows=parseCSV(text),h=rows.findIndex(r=>r.som
    const res=await sample.json(`Give coordinates for each of these places in or near ${city}. Reply with only a JSON array, same order and length, each item [latitude,longitude], or null if you do not know the place. Do not guess. Places: ${JSON.stringify(part.map(p=>p.n))}`);
    part.forEach((p,j)=>{const c=res?.[j];if(Array.isArray(c)&&typeof c[0]=='number'&&typeof c[1]=='number'&&Math.abs(c[0])<=90&&Math.abs(c[1])<=180){found.push({...p,la:c[0],lo:c[1],est:1});missed--}})}}catch(e){}}
  if(!found.length){$('msg').textContent=need.length?'Those places couldn’t be located. Add latitude and longitude columns, or try again.':'No places found in that CSV.';return}
- finish(found,0);const est=found.filter(p=>p.est).length;
+ if(finish(found,0))return;const est=found.filter(p=>p.est).length;
  $('msg').textContent=`Imported ${found.length} places.`+(est?` Claude estimated ${est} locations from memory, marked “check location” below.`:'')+(missed?` ${missed} couldn’t be located and were left out.`:'')}
+// The short description shown under each name (HTML from map exports is stripped)
+function note(n,t){const d=String(t||'').replace(/<[^>]*>/g,' ').replace(/\s+/g,' ').trim().slice(0,200);return d==n?'':d}
 function finish(found,other){if(!found.length){$('msg').textContent='No places with coordinates found in that file.';return}
+ // Same list again: only refresh descriptions, so groups and day edits are kept
+ if(found.length==P.length&&found.every(f=>P.some(p=>p.n==f.n))){P.forEach(p=>p.d=found.find(f=>f.n==p.n).d||p.d);render();$('msg').textContent='Updated descriptions. Your groups and day changes are unchanged.';return true}
  P=found;cur=0;info=[];area=0;edits={};keep();Q=areas()[0].list;suggest();render();$('msg').textContent=`Imported ${found.length} places`+(other?`, skipped ${other} without a usable point`:'')+'. Check the groups below.'}
 function fromJSON(j){const list=Array.isArray(j)?j:j.features||j.places||j.locations||[],found=[];let bad=0;
  for(const x of list){const q=x?.properties||x||{},loc=q.location||{},g=x?.geometry?.type=='Point'?x.geometry.coordinates:null;
@@ -92,7 +96,7 @@ function fromJSON(j){const list=Array.isArray(j)?j:j.features||j.places||j.locat
   const la=num(g?.[1],q.lat,q.latitude,loc.lat,loc.latitude),lo=num(g?.[0],q.lng,q.lon,q.longitude,loc.lng,loc.lon,loc.longitude);
   if(!(Math.abs(la)<=90&&Math.abs(lo)<=180)||(!la&&!lo)){bad++;continue}
   const n=String(q.name||q.title||q.Title||loc.name||'Unnamed place'),folder=String(q.category||q.type||q.folder||q.layer||'');
-  let k=guess(folder);if(k=='sight')k=guess(n+' '+(q.description||''));found.push({n,la,lo,k,folder})}
+  let k=guess(folder);if(k=='sight')k=guess(n+' '+(q.description||''));found.push({n,la,lo,k,folder,d:note(n,q.description||q.note)})}
  return[found,bad]}
 const km=(a,b)=>Math.hypot(b.la-a.la,(b.lo-a.lo)*Math.cos(a.la*Math.PI/180))*111*1.3;
 const maxKm=(i,fallback)=>(+$(i).value>0?+$(i).value:fallback)*1.609;
@@ -169,7 +173,7 @@ $('setfrom').onclick=async()=>{const v=$('from').value.trim(),say=t=>$('frommsg'
  catch(e){say('Claude couldn’t answer just now. Try again.')}$('setfrom').disabled=false};
 const link=(t,u)=>{const a=el('a',t);a.href=u;a.target='_blank';a.rel='noopener';return a};
 function render(){save();
- $('groups').replaceChildren(...Object.keys(NAME).map(k=>{const list=P.filter(p=>p.k==k),d=el('details');d.append(el('summary',`${NAME[k]} (${list.length})`),...list.map(p=>{const r=el('div',null,'row'),s=el('select');for(const o in NAME){const op=el('option',NAME[o]);op.value=o;s.append(op)}s.value=p.k;if(p.est)r.append(el('small','check location'));s.setAttribute('aria-label','Group for '+p.n);s.onchange=()=>{p.k=s.value;render()};r.append(el('span',p.n+(p.folder?` · ${p.folder}`:''),'g'),s);return r}));return d}));
+ $('groups').replaceChildren(...Object.keys(NAME).map(k=>{const list=P.filter(p=>p.k==k),d=el('details');d.append(el('summary',`${NAME[k]} (${list.length})`),...list.map(p=>{const r=el('div',null,'row'),s=el('select');for(const o in NAME){const op=el('option',NAME[o]);op.value=o;s.append(op)}s.value=p.k;if(p.est)r.append(el('small','check location'));s.setAttribute('aria-label','Group for '+p.n);s.onchange=()=>{p.k=s.value;render()};const name=el('span',p.n+(p.folder?` · ${p.folder}`:''),'g');if(p.d){const t=el('small',p.d);t.style.display='block';name.append(t)}r.append(name,s);return r}));return d}));
  const A=areas();area=Math.max(0,Math.min(area,A.length-1));Q=A[area]?.list||[];
  $('area').replaceChildren(...A.map((a,i)=>{const o=el('option',`${a.name} (${a.list.length} place${a.list.length>1?'s':''})`);o.value=i;return o}));$('area').value=area;
  areaName=A[area]?.name||'';
