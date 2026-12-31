@@ -44,7 +44,7 @@ const load=k=>{try{return JSON.parse(localStorage.getItem(k))}catch(e){return nu
 const MIN={museum:90,restaurant:60,coffee:30,onsen:90,shop:40,bar:60,sight:75},NAME={museum:'Museums and castles',restaurant:'Restaurants',coffee:'Coffee',onsen:'Onsen',shop:'Shopping',bar:'Bars',sight:'Other sights (temples, parks, areas)',skip:'Left out'};
 const FOOD=['restaurant','coffee','bar'],isActivity=p=>p.k in MIN&&!FOOD.includes(p.k),VERB={museum:'Visit',onsen:'Soak',shop:'Shop',sight:'See'};
 let P=load('fp2')||(load('fp')||[]).map(p=>({n:p.n,la:p.la,lo:p.lo,k:'sight'})),info=load('fp2-info')||[],cur=0,sample=null;
-const save=()=>{try{localStorage.setItem('fp2',JSON.stringify(P.map(p=>p.pid?{...p,d:undefined}:p)));localStorage.setItem('fp2-info',JSON.stringify(info))}catch(e){}};
+const save=()=>{try{localStorage.setItem('fp2',JSON.stringify([...P,...W].map(p=>p.pid?{...p,d:undefined,gd:undefined}:p)));localStorage.setItem('fp2-info',JSON.stringify(info))}catch(e){}};
 const RULES=[['sight',/temple|shrine|information|neighbou?rhood|old part|cooking class|\btour\b/i],['onsen',/onsen|hot spring|bath ?house|public bath|\bspa\b|温泉|no yu/i],['museum',/museum|gallery|castle|博物館|美術館/i],['sight',/garden|\bpark\b|hiking|market|stadium/i],
  ['coffee',/coffee|koffee|caf[eé]|bakery|doughnut|tea house|ice cream/i],['restaurant',/restaurant|ramen|sushi|tempura|tendon|rice bowl|dinner|lunch|bistro|pizza/i],['bar',/\bbars?\b|izakaya|\bpub\b|yokoch|鶏夜/i],['shop',/shop|store|boutique|mall|vintage|books|records|clothing|denim|jeans|watch|knife|jersey|outdoor|beams|mont-bell/i]];
 const guess=t=>RULES.find(r=>r[1].test(t))?.[0]||'sight';
@@ -92,10 +92,10 @@ function note(n,t){const d=String(t||'').replace(/<[^>]*>/g,' ').replace(/\s+/g,
 function finish(found,other){if(!found.length){$('msg').textContent='No places with coordinates found in that file.';return}
  // Same list again: refresh descriptions and locations, keeping groups and day edits
  const own=P.filter(p=>!p.pid);
- if(own.length&&found.length==own.length&&found.every(f=>own.some(p=>p.n==f.n))){const moved=new Map();
-  own.forEach(p=>{const f=found.find(f=>f.n==p.n),old=id(p);p.d=f.d||p.d;p.la=f.la;p.lo=f.lo;p.est=f.est;if(id(p)!=old)moved.set(old,p)});
+ if(own.length&&found.length==own.length&&found.every(f=>own.some(p=>(p.orig||p.n)==f.n))){const moved=new Map();
+  own.forEach(p=>{const f=found.find(f=>f.n==(p.orig||p.n)),old=id(p);p.d=f.d||p.d;p.la=f.la;p.lo=f.lo;p.est=f.est;if(id(p)!=old)moved.set(old,p)});
   relocate(moved);cur=0;area=0;open='';Q=areas()[0].list;suggest();render();$('msg').textContent=`Updated your places (${moved.size} moved). Your groups and day changes are kept.`;return true}
- P=found;cur=0;info=[];area=0;edits={};keep();Q=areas()[0].list;suggest();render();$('msg').textContent=`Imported ${found.length} places`+(other?`, skipped ${other} without a usable point`:'')+'. Check the groups below.'}
+ P=found;W=[];cur=0;info=[];area=0;edits={};keep();Q=areas()[0].list;suggest();render();$('msg').textContent=`Imported ${found.length} places`+(other?`, skipped ${other} without a usable point`:'')+'. Check the groups below.'}
 // Saved day changes refer to places by position, so follow any that moved
 function relocate(moved){Object.values(edits).forEach(days=>days.forEach(d=>d.forEach(s=>{const p=moved.get(s.id);if(p)s.id=id(p)})));
  for(const k in starts){const p=starts[k]&&moved.get(id(starts[k]));if(p)starts[k]=p}keep()}
@@ -114,21 +114,38 @@ async function search(){const q=$('q').value.trim(),say=t=>$('qmsg').textContent
   if(Q.length)ask.locationBias={lat:Q.reduce((t,p)=>t+p.la,0)/Q.length,lng:Q.reduce((t,p)=>t+p.lo,0)/Q.length};
   const{places:found}=await Place.searchByText(ask);
   say(found?.length?'Results from Google Maps. To search another city, include its name.':'Nothing found. Try a different name or add the city.');
-  $('hits').replaceChildren(...(found||[]).map(r=>{const n=text(r.displayName),label=text(r.primaryTypeDisplayName),row=el('div',null,'row'),info=el('span',n,'g'),sub=el('small',[label,r.formattedAddress].filter(Boolean).join(' · ')),b=el('button','Add');
-   sub.style.display='block';info.append(sub);b.setAttribute('aria-label','Add '+n);b.onclick=()=>addPlace(r,n,label,b);row.append(info,b);return row}))}
+  $('hits').replaceChildren(...(found||[]).map(r=>{const n=text(r.displayName),row=el('div',null,'row'),info=el('span',null,'g'),name=el('input'),sub=el('small',[text(r.primaryTypeDisplayName),r.formattedAddress].filter(Boolean).join(' · ')),b=el('button','Add');
+   name.value=n;name.className='g';name.setAttribute('aria-label','Your name for '+n);sub.style.display='block';info.append(name,sub);b.setAttribute('aria-label','Add '+n);
+   b.onclick=()=>addPlace(r,name.value.trim()||n,b);row.append(info,b);return row}))}
  catch(e){say('Search didn’t work. In Google Cloud, enable “Places API (New)” and add it to your key’s allowed APIs, then reload.')}
  $('qgo').disabled=false}
-async function addPlace(r,n,label,b){const la=r.location.lat(),lo=r.location.lng(),say=t=>$('qmsg').textContent=t;
- if(P.some(p=>p.pid==r.id||(p.n==n&&km(p,{la,lo})<.1))){say(`${n} is already on your list.`);return}
- b.disabled=true;const p={n,k:kindOf(r.types,label,n),folder:'',pid:r.id,la,lo,d:label};
- try{await r.fetchFields({fields:['editorialSummary']});p.d=text(r.editorialSummary)||label}catch(e){}
- P.push(p);area=areas().findIndex(a=>a.list.includes(p));cur=0;info=[];open='';Q=areas()[area].list;suggest();render();b.textContent='Added';
+function addPlace(r,n,b){const la=r.location.lat(),lo=r.location.lng(),say=t=>$('qmsg').textContent=t,all=[...P,...W];
+ if(all.some(p=>p.pid==r.id||(!p.pid&&text(r.displayName)==(p.orig||p.n)&&km(p,{la,lo})<.1))){say(`${n} is already on your list.`);return}
+ if(all.some(p=>p.n==n||p.orig==n)){say('You already have a place with that name. Change it above, then tap Add.');return}
+ const p={n,k:kindOf(r.types,text(r.primaryTypeDisplayName),text(r.displayName)),folder:'',pid:r.id,la,lo,at:Date.now(),note:''};
+ b.disabled=true;P.push(p);area=areas().findIndex(a=>a.list.includes(p));cur=0;info=[];open='';Q=areas()[area].list;suggest();render();b.textContent='Added';
  say(`Added ${n} to ${NAME[p.k]} in ${areaName}.`+(edits[areaName]?' You’ve changed this area’s days by hand, so tap “Undo my changes” to have it scheduled.':''))}
-// Google allows the place ID to be kept; description and position are refreshed each visit
-async function refreshAdded(){const mine=P.filter(p=>p.pid);if(!mine.length)return;const Place=await places(),moved=new Map();
- await Promise.all(mine.map(async p=>{try{const r=new Place({id:p.pid,requestedLanguage:'en'});await r.fetchFields({fields:['location','primaryTypeDisplayName','editorialSummary']});
-  const old=id(p);p.d=text(r.editorialSummary)||text(r.primaryTypeDisplayName);if(r.location){p.la=r.location.lat();p.lo=r.location.lng()}if(id(p)!=old)moved.set(old,p)}catch(e){}}));
- relocate(moved);render()}
+// The place ID can be kept. Fetch a position again only when it is close to 30 days old.
+async function refreshAdded(){const due=[...W,...P.filter(p=>p.pid&&age(p)>25)];if(!due.length)return;const Place=await places(),moved=new Map();
+ await Promise.all(due.map(async p=>{try{const r=new Place({id:p.pid});await r.fetchFields({fields:['location']});if(!r.location)return;
+  p.la=r.location.lat();p.lo=r.location.lng();p.at=Date.now();moved.set(p.pid,p);if(W.includes(p)){W.splice(W.indexOf(p),1);P.push(p)}}catch(e){}}));
+ relocate(moved);if(P.length){Q=(areas()[area]||areas()[0]).list;suggest()}render()}
+// What is shown under each name: the file's note or Google's description on request, then your own note
+function tag(p,name){const line=t=>{const e=el('small',t);e.style.display='block';return e},btn=(t,f)=>{const b=el('button',t);b.onclick=f;return b};
+ if(!p.pid&&p.d)name.append(line(p.d));
+ if(p.pid){const out=line(p.gd||''),more=btn('Describe',async()=>{more.disabled=true;out.textContent='Loading…';
+   try{if(!G)throw 0;const r=new (await places())({id:p.pid,requestedLanguage:'en'});await r.fetchFields({fields:['editorialSummary','primaryTypeDisplayName']});
+    p.gd=(text(r.editorialSummary)||text(r.primaryTypeDisplayName)||'No description available')+' · Google Maps';out.textContent=p.gd;more.hidden=true}
+   catch(e){out.textContent=G?'Couldn’t load the description. Try again.':'Load the Google map first.';more.disabled=false}});
+  more.hidden=!!p.gd;more.setAttribute('aria-label','Describe '+p.n);name.append(out,more)}
+ if(p.note)name.append(line('My note: '+p.note));
+ const edit=btn('Edit',()=>{const n=el('input'),t=el('input'),say=line('');n.value=p.n;t.value=p.note||'';n.className=t.className='g';
+  n.setAttribute('aria-label','Name');t.setAttribute('aria-label','Note');t.placeholder='Your note';
+  const done=btn('Save',()=>{const v=n.value.trim()||p.n;if(v!=p.n&&[...P,...W].some(x=>x!=p&&(x.n==v||x.orig==v))){say.textContent='Another place already has that name.';return}
+   const old=id(p);if(v!=p.n&&!p.pid)p.orig=p.orig||p.n;p.n=v;p.note=t.value.trim();if(starts[areaName]&&id(starts[areaName])==old)starts[areaName].n=v;
+   relocate(new Map([[old,p]]));render()});
+  const row=el('div',null,'row');row.append(n,t,done);edit.hidden=true;name.append(row,say);n.focus()});
+ edit.setAttribute('aria-label','Edit '+p.n);name.append(edit)}
 $('qgo').onclick=search;$('q').onkeydown=e=>{if(e.key=='Enter'){e.preventDefault();search()}};
 function fromJSON(j){const list=Array.isArray(j)?j:j.features||j.places||j.locations||[],found=[];let bad=0;
  for(const x of list){const q=x?.properties||x||{},loc=q.location||{},g=x?.geometry?.type=='Point'?x.geometry.coordinates:null;
@@ -154,9 +171,14 @@ function auto(){const n=Math.min(14,Math.max(1,+$('days').value||1)),base=starts
   if(base)go(base,'Start',0);
   while(todo.length){eat();let i=0;if(pos)todo.forEach((p,j)=>{if(km(pos,p)<km(pos,todo[i]))i=j});const p=todo.splice(i,1)[0];if(t+(pos?leg(pos,p).m:0)+MIN[p.k]>end){left.push(p);continue}go(p,VERB[p.k],MIN[p.k])}
   eat();eat();return out});return{days,left,spare:food}}
-const id=p=>p.n+'|'+p.la+'|'+p.lo;
+const id=p=>p.pid||p.n+'|'+p.la+'|'+p.lo;
 let starts=load('fp2-starts')||{},edits=load('fp2-edits')||{},areaName='',open='';
 const keep=()=>{try{localStorage.setItem('fp2-starts',JSON.stringify(starts));localStorage.setItem('fp2-edits',JSON.stringify(edits))}catch(e){}};
+// Google coordinates may be kept for 30 days. Older ones are deleted until they can be fetched again.
+const DAY=864e5,age=p=>(Date.now()-(p.at||0))/DAY;
+let W=P.filter(p=>p.pid&&(p.la==null||age(p)>30));
+if(W.length){P=P.filter(p=>!W.includes(p));W.forEach(p=>{delete p.la;delete p.lo});save()}
+for(const k in starts)if(starts[k]?.pid&&age(starts[k])>30)delete starts[k];keep();
 // Times and travel legs for a fixed order of stops
 function retime(seq){let t=toMin($('start').value),pos=null;const out=[];for(const x of seq){if(pos){const l=leg(pos,x.p);out.push({t,l,a:pos,p:x.p});t+=l.m}out.push({t,...x});t+=x.len;pos=x.p}return out}
 // Once you change a stop, the area keeps your order instead of replanning
@@ -213,7 +235,8 @@ $('setfrom').onclick=async()=>{const v=$('from').value.trim(),say=t=>$('frommsg'
  catch(e){say('Claude couldn’t answer just now. Try again.')}$('setfrom').disabled=false};
 const link=(t,u)=>{const a=el('a',t);a.href=u;a.target='_blank';a.rel='noopener';return a};
 function render(){save();
- $('groups').replaceChildren(...Object.keys(NAME).map(k=>{const list=P.filter(p=>p.k==k),d=el('details');d.append(el('summary',`${NAME[k]} (${list.length})`),...list.map(p=>{const r=el('div',null,'row'),s=el('select');for(const o in NAME){const op=el('option',NAME[o]);op.value=o;s.append(op)}s.value=p.k;if(p.est)r.append(el('small','check location'));s.setAttribute('aria-label','Group for '+p.n);s.onchange=()=>{p.k=s.value;render()};const name=el('span',p.n+(p.folder?` · ${p.folder}`:''),'g');if(p.d){const t=el('small',p.pid?p.d+' · Google Maps':p.d);t.style.display='block';name.append(t)}r.append(name,s);return r}));return d}));
+ const shownGroups=new Set([...$('groups').querySelectorAll('details[open]')].map(x=>x.dataset.k));
+ $('groups').replaceChildren(...Object.keys(NAME).map(k=>{const list=P.filter(p=>p.k==k),d=el('details');d.dataset.k=k;d.open=shownGroups.has(k);d.append(el('summary',`${NAME[k]} (${list.length})`),...list.map(p=>{const r=el('div',null,'row'),s=el('select');for(const o in NAME){const op=el('option',NAME[o]);op.value=o;s.append(op)}s.value=p.k;if(p.est)r.append(el('small','check location'));s.setAttribute('aria-label','Group for '+p.n);s.onchange=()=>{p.k=s.value;render()};const name=el('span',p.n+(p.folder?` · ${p.folder}`:''),'g');tag(p,name);r.append(name,s);return r}));return d}));
  const A=areas();area=Math.max(0,Math.min(area,A.length-1));Q=A[area]?.list||[];
  $('area').replaceChildren(...A.map((a,i)=>{const o=el('option',`${a.name} (${a.list.length} place${a.list.length>1?'s':''})`);o.value=i;return o}));$('area').value=area;
  areaName=A[area]?.name||'';
@@ -323,7 +346,7 @@ function draw(stops){$('mapbox').hidden=!stops.length||!G;$('gm').replaceChildre
  const path=stops.map(s=>({lat:s.p.la,lng:s.p.lo}));
  drawRoutes(stops);
  stops.forEach((s,i)=>{const pin=new G.Pin({glyphText:String(i+1),background:'#f2b705',borderColor:'#17302e',glyphColor:'#17302e'}),m=new G.Marker({map,position:path[i],title:s.p.n,gmpClickable:true,content:pin});
-  m.addEventListener('gmp-click',()=>{const box=el('div');box.append(el('b',`${i+1}. ${s.p.n}`),el('br'),`${s.label} at ${hm(s.t)}. `,link('Open in Google Maps',`https://www.google.com/maps/search/?api=1&query=${url(s.p)}`));info_.setContent(box);info_.open({map,anchor:m})});
+  m.addEventListener('gmp-click',()=>{const box=el('div');box.append(el('b',`${i+1}. ${s.p.n}`),el('br'),`${s.label} at ${hm(s.t)}. `,s.p.note?el('div',s.p.note):'',link('Open in Google Maps',`https://www.google.com/maps/search/?api=1&query=${url(s.p)}`));info_.setContent(box);info_.open({map,anchor:m})});
   drawn.push(m);bounds.extend(path[i])});
  const key=stops.map(s=>url(s.p)).join();if(key!=shown){shown=key;fit()}}
 const fit=()=>{map.fitBounds(bounds,40);if(drawn.length<3)map.setZoom(15)};
@@ -349,5 +372,6 @@ downloads={save:async({filename,data})=>{const a=el('a');a.href=URL.createObject
 for(const i of ['days','start','end'])$(i).onchange=render;
 for(const i of ['max','stopmax']){const v=load('fp-'+i);if(v)$(i).value=v;$(i).onchange=()=>{try{localStorage.setItem('fp-'+i,JSON.stringify($(i).value))}catch(e){}taxis.clear();render()}}
 render();loadMap();
+if(W.length)$('keymsg').textContent=`${W.length} added place${W.length>1?'s are':' is'} hidden until the Google map loads and refreshes the location${W.length>1?'s':''}.`;
 (async()=>{try{sample=await window.claude.use('sample')}catch(e){}$('sort').hidden=$('guide').hidden=!sample})();
 </script></body></html>
