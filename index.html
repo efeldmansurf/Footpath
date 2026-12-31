@@ -29,7 +29,7 @@ summary{padding:8px 0;font-weight:700}label input{display:block}svg{width:100%;b
 <div class="row"><label>Days<input type="number" id="days" value="3" min="1" max="14" style="width:70px"></label><label>Start<input type="time" id="start" value="09:00"></label><label>End<input type="time" id="end" value="20:30"></label><label>Longest walk (min)<input type="number" id="max" value="25" style="width:90px"></label></div>
 <div class="row"><input id="from" class="g" list="names" placeholder="Start from: hotel, station or address" aria-label="Starting location"><datalist id="names"></datalist><button id="setfrom">Set start</button></div>
 <p id="frommsg" role="status"></p>
-<div class="row" id="tabs"></div><button id="reset" hidden>Undo my changes to this area</button><p id="sum"></p><div id="mapbox" hidden><div id="map" role="region" aria-label="Google map of this day’s stops"></div><div class="row"><button id="fit">Show all stops</button></div><p id="routemsg" role="status"></p><div id="lines"></div><small>Solid green is walking and purple is train or bus. Dashed lines only join stops. Walking routes are in beta and may miss sidewalks or footpaths. Train routes in Japan come from <a href="https://transitous.org/sources" target="_blank" rel="noopener">Transitous and its data sources</a>.</small><div class="row" id="gm"></div></div><div id="day"></div>
+<div class="row" id="tabs"></div><button id="reset" hidden>Undo my changes to this area</button><p id="sum"></p><div id="mapbox" hidden><div id="map" role="region" aria-label="Google map of this day’s stops"></div><div class="row"><button id="fit">Show all stops</button></div><p id="routemsg" role="status"></p><div id="lines"></div><small>Solid green is walking, purple is train or bus, and orange is a taxi route. Dashed lines only join stops. Walking routes are in beta and may miss sidewalks or footpaths. Train routes in Japan come from <a href="https://transitous.org/sources" target="_blank" rel="noopener">Transitous and its data sources</a>.</small><div class="row" id="gm"></div></div><div id="day"></div>
 <small>Order and travel times are estimates from straight-line distance. Opening hours aren’t included, so check them. Directions links show current routes and departures.</small>
 <h2>See your stops on Google Maps</h2>
 <p>Download this area’s plan, then on a computer open Google My Maps, create a map, choose <b>Import</b> and pick the file. Use Latitude and Longitude for position and Name for titles.</p>
@@ -91,7 +91,7 @@ function fromJSON(j){const list=Array.isArray(j)?j:j.features||j.places||j.locat
   let k=guess(folder);if(k=='sight')k=guess(n+' '+(q.description||''));found.push({n,la,lo,k,folder})}
  return[found,bad]}
 const km=(a,b)=>Math.hypot(b.la-a.la,(b.lo-a.lo)*Math.cos(a.la*Math.PI/180))*111*1.3;
-const leg=(a,b)=>{const d=km(a,b),w=d*12.5,t=10+d*3.3;return w>+$('max').value&&t<w?{d,m:Math.round(t),ride:1}:{d,m:Math.max(1,Math.round(w))}};
+const leg=(a,b)=>{const x=taxis.get(pairKey(a,b));if(x)return{d:x.d,m:x.m,ride:1,taxi:1};const d=km(a,b),w=d*12.5,t=10+d*3.3;return w>+$('max').value&&t<w?{d,m:Math.round(t),ride:1}:{d,m:Math.max(1,Math.round(w))}};
 const toMin=t=>+t.slice(0,2)*60+ +t.slice(3),hm=m=>String(Math.floor(m/60)%24).padStart(2,'0')+':'+String(Math.round(m)%60).padStart(2,'0');
 function split(n){const a=Q.filter(p=>p.k=='sight'||p.k=='shop');if(!a.length)return Array.from({length:n},()=>[]);
  const cy=a.reduce((s,p)=>s+p.la,0)/a.length,cx=a.reduce((s,p)=>s+p.lo,0)/a.length,ang=p=>Math.atan2(p.la-cy,p.lo-cx);a.sort((p,q)=>ang(p)-ang(q));
@@ -175,7 +175,7 @@ function render(){save();
  const d=R.days[cur],stops=d.filter(s=>!s.l);
  const late=d.length&&d.at(-1).t+(d.at(-1).len||0)>toMin($('end').value);
  $('sum').textContent=stops.length?`${stops.filter(s=>s.label!='Start').length} stops${late?', running past your end time':''}, about ${d.filter(s=>s.l&&!s.l.ride).reduce((a,s)=>a+s.l.d,0).toFixed(1)} km on foot.`:'Nothing planned yet. Import a map with places in it.';
- $('day').replaceChildren(...d.map(s=>{const e=el('div',null,'item'+(s.l?' leg':s.p.k=='food'?' food':''));if(s.l)e.append(`${hm(s.t)} · ${s.l.ride?'Transit':'Walk'} about ${s.l.m} min `,link('Directions',`https://www.google.com/maps/dir/?api=1&origin=${s.a.la},${s.a.lo}&destination=${s.p.la},${s.p.lo}&travelmode=${s.l.ride?'transit':'walking'}`));else e.append(el('b',`${hm(s.t)} · ${s.label}: ${s.p.n}`),el('br'),el('small',s.label=='Start'?'':s.len+' min '));if(!s.l&&s.label!='Start'){const n=stops.filter(x=>x.label!='Start').indexOf(s);e.classList.add('tile');e.dataset.n=n;e.prepend(dragHandle(R,e,n));
+ $('day').replaceChildren(...d.map(s=>{const e=el('div',null,'item'+(s.l?' leg':s.p.k=='food'?' food':''));if(s.l)e.append(`${hm(s.t)} · ${s.l.taxi?'Taxi':s.l.ride?'Transit':'Walk'} about ${s.l.m} min `,link('Directions',`https://www.google.com/maps/dir/?api=1&origin=${s.a.la},${s.a.lo}&destination=${s.p.la},${s.p.lo}&travelmode=${s.l.taxi?'driving':s.l.ride?'transit':'walking'}`));else e.append(el('b',`${hm(s.t)} · ${s.label}: ${s.p.n}`),el('br'),el('small',s.label=='Start'?'':s.len+' min '));if(!s.l&&s.label!='Start'){const n=stops.filter(x=>x.label!='Start').indexOf(s);e.classList.add('tile');e.dataset.n=n;e.prepend(dragHandle(R,e,n));
  if(s.pin){const u=el('button','Unpin');u.onclick=()=>{const days=saved(R);days[cur][n].pin=false;days[cur]=optimise(days[cur]);store(R,days)};e.append(el('small','Pinned here '),u,' ')}
  const b=el('button',open==id(s.p)?'Cancel':'Delete and replace');b.onclick=()=>{open=open==id(s.p)?'':id(s.p);render()};e.append(b);if(open==id(s.p))e.append(chooser(R,s.p))}return e}));
  for(const[t,l]of[['Didn’t fit (add a day or end later)',R.left],['Other food spots',R.spare]])if(l.length){const x=el('details');x.append(el('summary',`${t} (${l.length})`),el('p',l.map(p=>p.n).join(', ')));$('day').append(x)}
@@ -188,24 +188,41 @@ function decode(str,precision){const f=10**precision,out=[];let i=0,la=0,lo=0;co
 // A weekday-independent estimate: tomorrow at the leg's local time
 async function transitous(a,b,mins){const off=Math.round(a.lo/15),day=new Date(Date.now()+864e5).toISOString().slice(0,10),when=new Date(Date.parse(day+'T00:00:00Z')+(mins-off*60)*6e4).toISOString();
  const res=await fetch(`https://api.transitous.org/api/v6/plan?fromPlace=${a.la},${a.lo}&toPlace=${b.la},${b.lo}&time=${when}`);if(!res.ok)throw new Error('Transitous '+res.status);
- const list=((await res.json()).itineraries||[]).filter(x=>x.legs.some(l=>l.mode!='WALK'));return list.sort((x,y)=>Date.parse(x.endTime)-Date.parse(y.endTime))[0]||null}
-function drawRoutes(stops){$('lines').replaceChildren();const rows=[];const run=++routeRun;let pending=0,missing=0,failed='';const note=t=>$('routemsg').textContent=t;note('');
- stops.slice(1).forEach(async(s,i)=>{const a=stops[i].p,b=s.p,from={lat:a.la,lng:a.lo},to={lat:b.la,lng:b.lo},mode=leg(a,b).ride?'TRANSIT':'WALKING',key=[a.la,a.lo,b.la,b.lo,mode].join();
+ return((await res.json()).itineraries||[]).filter(x=>x.legs.some(l=>l.mode!='WALK')).sort((x,y)=>Date.parse(x.endTime)-Date.parse(y.endTime))}
+// Legs where no public transport was found near either end of a long walk
+const taxis=new Map(),pairKey=(a,b)=>[a.la,a.lo,b.la,b.lo].join();let again;
+const redo=()=>{clearTimeout(again);again=setTimeout(()=>document.querySelector('.dragging')?redo():render(),300)};
+const NEAR=.805; // half a mile, in km
+const gap=(p,lat,lng)=>km(p,{la:lat,lo:lng})/1.3;
+const point=l=>l&&[typeof l.lat=='function'?l.lat():l.lat??l.latitude,typeof l.lng=='function'?l.lng():l.lng??l.longitude];
+const close=(p,l)=>{const q=point(l);return !q||q[0]==null||gap(p,q[0],q[1])<=NEAR};
+const isNearJapan=(a,b,it)=>{const t=it.legs.filter(l=>l.mode!='WALK');return t.length&&gap(a,t[0].from.lat,t[0].from.lon)<=NEAR&&gap(b,t.at(-1).to.lat,t.at(-1).to.lon)<=NEAR};
+const isNearGoogle=(a,b,r)=>{const t=(r.legs||[]).flatMap(l=>l.steps||[]).map(s=>s.transitDetails).filter(Boolean);return !t.length||close(a,t[0].departureStop?.location)&&close(b,t.at(-1).arrivalStop?.location)};
+const cached=(k,make)=>{if(!routes.has(k))routes.set(k,make().catch(e=>{routes.delete(k);throw e}));return routes.get(k)};
+function drawRoutes(stops){$('lines').replaceChildren();const rows=[];const run=++routeRun;let pending=stops.length-1,missing=0,failed='';
+ const note=t=>$('routemsg').textContent=t;note('');
+ const say=(i,t)=>{rows[i]=`Stop ${i+1} to ${i+2}: ${t}`;$('lines').replaceChildren(...rows.filter(Boolean).map(x=>el('p',x)))};
+ stops.slice(1).forEach(async(s,i)=>{const a=stops[i].p,b=s.p,from={lat:a.la,lng:a.lo},to={lat:b.la,lng:b.lo},pk=pairKey(a,b),long=gap(a,b.la,b.lo)*1.3*12.5>25,ride=leg(a,b).ride,japan=inJapan(a)&&inJapan(b);
   const dash=new google.maps.Polyline({map,path:[from,to],strokeOpacity:0,icons:[{icon:{path:'M 0,-1 0,1',strokeColor:'#0b6e5f',strokeOpacity:1,scale:3},offset:'0',repeat:'14px'}]});drawn.push(dash);
-  const japan=mode=='TRANSIT'&&inJapan(a)&&inJapan(b);
-  if(!Route&&!japan){note('Google routes didn\u2019t load, so some dashed lines show stop order only.');return}pending++;
-  if(japan){const tk='jp'+key;try{if(!routes.has(tk))routes.set(tk,transitous(a,b,stops[i].t+(stops[i].len||0)));const it=await routes.get(tk);if(run!=routeRun)return;
-    if(it){dash.setMap(null);const names=[];for(const l of it.legs){const g=l.legGeometry;if(!g?.points)continue;const walk=l.mode=='WALK';drawn.push(new google.maps.Polyline({map,path:decode(g.points,g.precision??6),strokeColor:walk?'#0b6e5f':'#7a3db8',strokeWeight:walk?3:5}));
-      if(!walk)names.push(`${l.displayName||l.routeShortName||l.mode.toLowerCase()} from ${l.from?.name||'station'} to ${l.to?.name||'station'}`)}
-     rows[i]=`Stop ${i+1} to ${i+2}: ${names.join(', then ')}`;$('lines').replaceChildren(...rows.filter(Boolean).map(t=>el('p',t)))}else missing++}
-   catch(e){routes.delete(tk);missing++}
-   if(run!=routeRun||--pending)return;note(failed?`Google couldn\u2019t return routes: ${failed}.`:missing?`${missing} leg${missing>1?'s':''} couldn\u2019t be routed (shown dashed). Tap Directions in the schedule instead.`:'');return}
-  try{if(!routes.has(key))routes.set(key,Route.computeRoutes({origin:from,destination:to,travelMode:mode,fields:['path']}));
-   const r=(await routes.get(key)).routes?.[0];if(run!=routeRun)return;
-   if(r){dash.setMap(null);for(const line of r.createPolylines()){line.setOptions({strokeColor:mode=='TRANSIT'?'#7a3db8':'#0b6e5f',strokeWeight:4});line.setMap(map);drawn.push(line)}}else missing++}
-  catch(e){routes.delete(key);failed=e.message||'request failed'}
+  const google_=(mode,fields)=>cached(pk+mode,async()=>{if(!Route)throw new Error('routes library not loaded');return Route.computeRoutes({origin:from,destination:to,travelMode:mode,fields})});
+  const paint=(r,color)=>{dash.setMap(null);for(const line of r.createPolylines()){line.setOptions({strokeColor:color,strokeWeight:4});line.setMap(map);drawn.push(line)}};
+  try{let found=null,taxi=taxis.has(pk);
+   if(!taxi&&(ride||long)){
+    if(japan){const list=await cached(pk+'jp',()=>transitous(a,b,stops[i].t+(stops[i].len||0)));found=list.find(it=>isNearJapan(a,b,it))||null}
+    else{const r=(await google_('TRANSIT',['path','legs'])).routes?.[0];found=r&&isNearGoogle(a,b,r)?r:null}
+    taxi=!found&&long}
+   if(taxi){const r=(await google_('DRIVING',['path','durationMillis','distanceMeters'])).routes?.[0];
+    if(r){if(!taxis.has(pk)){taxis.set(pk,{m:Math.max(1,Math.round(r.durationMillis/6e4)),d:r.distanceMeters/1000});redo()}
+     if(run!=routeRun)return;paint(r,'#d35400');const x=taxis.get(pk);say(i,`taxi, about ${x.m} min, ${x.d.toFixed(1)} km. No public transport was found within 0.5 miles.`)}else if(run==routeRun)missing++}
+   else if(ride&&found&&japan){if(run!=routeRun)return;dash.setMap(null);const names=[];for(const l of found.legs){const g=l.legGeometry;if(!g?.points)continue;const walk=l.mode=='WALK';drawn.push(new google.maps.Polyline({map,path:decode(g.points,g.precision??6),strokeColor:walk?'#0b6e5f':'#7a3db8',strokeWeight:walk?3:5}));
+       if(!walk)names.push(`${/BUS|COACH/.test(l.mode)?'bus':l.mode.toLowerCase().replace(/_/g,' ')} ${l.displayName||l.routeShortName||''} from ${l.from?.name||'stop'} to ${l.to?.name||'stop'}`)}
+     say(i,names.join(', then '))}
+   else if(ride&&found){if(run!=routeRun)return;paint(found,'#7a3db8')}
+   else if(!ride){const r=(await google_('WALKING',['path'])).routes?.[0];if(run!=routeRun)return;if(r)paint(r,'#0b6e5f');else missing++}
+   else missing++}
+  catch(e){failed=e.message||'request failed'}
   if(run!=routeRun||--pending)return;
-  note(failed?`Google couldn\u2019t return routes: ${failed}. Check that Routes API is enabled and allowed for your key.`:missing?`${missing} leg${missing>1?'s have':' has'} no Google route here (shown dashed). Tap Directions in the schedule instead.`:'')})}
+  note(failed?`Some routes couldn’t be loaded (${failed}). Those legs are shown dashed.`:missing?`${missing} leg${missing>1?'s':''} couldn’t be routed (shown dashed). Tap Directions in the schedule instead.`:'')})}
 function draw(stops){$('mapbox').hidden=!stops.length||!G;$('gm').replaceChildren();if(!stops.length){shown='';return}
  const url=p=>p.la+','+p.lo;
  for(let i=0;i<stops.length;i+=4){const part=stops.slice(i,i+5).map(s=>s.p);if(i&&part.length<2)break;
