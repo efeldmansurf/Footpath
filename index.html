@@ -14,14 +14,19 @@ summary{padding:8px 0;font-weight:700}label input{display:block}svg{width:100%;b
 .grip{float:right;cursor:grab;touch-action:none;user-select:none;-webkit-user-select:none}.dragging{opacity:.5}.over{outline:3px dashed var(--go)}#map{height:420px;border-radius:12px}#map .gm-style-iw{color:#17302e}#map .gm-style-iw a{color:#0b6e5f}
 </style></head><body><main>
 <h1>Footpath</h1><p>Your map, planned day by day.</p>
+<button id="setup" hidden>Change map key or import a file</button>
+<div id="keybox">
 <h2>Google map key</h2>
 <div class="row"><input id="key" type="password" class="g" placeholder="Maps JavaScript API key" aria-label="Google Maps API key"><button id="loadmap">Load map</button><button id="forget">Forget key</button></div>
 <p id="keymsg" role="status">Your key is saved only in this browser.</p>
+</div>
+<div id="importbox">
 <h2>1. Import your map</h2>
 <p>In Google My Maps, open your map’s menu (⋮), choose <b>Export to KML/KMZ</b>, then pick the file here. JSON and GeoJSON files work too.</p>
 <p>You can also upload a CSV with a Name or Title column, such as a saved list from Google Takeout. Google Maps links in the file supply locations. For places with no link or coordinates, enter the city so Claude can look them up.</p>
 <div class="row"><input id="city" class="g" placeholder="City or area (for CSV files)" aria-label="City or area"></div>
 <input type="file" id="file" accept=".csv,.kml,.kmz,.json,.geojson" aria-label="Map file">
+</div>
 <p id="msg" role="status"></p>
 <h3>Add a place</h3>
 <div class="row"><input id="q" class="g" type="search" placeholder="Search Google, e.g. ramen near Gion" aria-label="Search for a place to add"><button id="qgo">Search</button></div>
@@ -94,8 +99,8 @@ function finish(found,other){if(!found.length){$('msg').textContent='No places w
  const own=P.filter(p=>!p.pid);
  if(own.length&&found.length==own.length&&found.every(f=>own.some(p=>(p.orig||p.n)==f.n))){const moved=new Map();
   own.forEach(p=>{const f=found.find(f=>f.n==(p.orig||p.n)),old=id(p);p.d=f.d||p.d;p.la=f.la;p.lo=f.lo;p.est=f.est;if(id(p)!=old)moved.set(old,p)});
-  relocate(moved);cur=0;area=0;open='';Q=areas()[0].list;suggest();render();$('msg').textContent=`Updated your places (${moved.size} moved). Your groups and day changes are kept.`;return true}
- P=found;W=[];cur=0;info=[];area=0;edits={};keep();Q=areas()[0].list;suggest();render();$('msg').textContent=`Imported ${found.length} places`+(other?`, skipped ${other} without a usable point`:'')+'. Check the groups below.'}
+  showSetup=false;relocate(moved);cur=0;area=0;open='';Q=areas()[0].list;suggest();render();$('msg').textContent=`Updated your places (${moved.size} moved). Your groups and day changes are kept.`;return true}
+ showSetup=false;P=found;W=[];cur=0;info=[];area=0;edits={};keep();Q=areas()[0].list;suggest();render();$('msg').textContent=`Imported ${found.length} places`+(other?`, skipped ${other} without a usable point`:'')+'. Check the groups below.'}
 // Saved day changes refer to places by position, so follow any that moved
 function relocate(moved){Object.values(edits).forEach(days=>days.forEach(d=>d.forEach(s=>{const p=moved.get(s.id);if(p)s.id=id(p)})));
  for(const k in starts){const p=starts[k]&&moved.get(id(starts[k]));if(p)starts[k]=p}keep()}
@@ -234,7 +239,12 @@ $('setfrom').onclick=async()=>{const v=$('from').value.trim(),say=t=>$('frommsg'
   if(Array.isArray(r)&&isFinite(r[0])&&isFinite(r[1]))use({n:v,la:+r[0],lo:+r[1]},`Starting at ${v}. Claude estimated this location, so check it on the map.`);else say('Couldn’t find that. Try a fuller name or paste a full Google Maps link.')}
  catch(e){say('Claude couldn’t answer just now. Try again.')}$('setfrom').disabled=false};
 const link=(t,u)=>{const a=el('a',t);a.href=u;a.target='_blank';a.rel='noopener';return a};
-function render(){save();
+// Setup steps fold away once the map has loaded and there are places; the button brings them back
+let showSetup=false,keyBad=false;
+function tidy(){const ready=!!G&&P.length>0&&!keyBad;$('setup').hidden=!ready;$('keybox').hidden=$('importbox').hidden=ready&&!showSetup;
+ $('setup').textContent=showSetup?'Hide map key and import':'Change map key or import a file';$('setup').setAttribute('aria-expanded',String(!ready||showSetup))}
+$('setup').onclick=()=>{showSetup=!showSetup;tidy()};
+function render(){save();tidy();
  const shownGroups=new Set([...$('groups').querySelectorAll('details[open]')].map(x=>x.dataset.k));
  $('groups').replaceChildren(...Object.keys(NAME).map(k=>{const list=P.filter(p=>p.k==k),d=el('details');d.dataset.k=k;d.open=shownGroups.has(k);d.append(el('summary',`${NAME[k]} (${list.length})`),...list.map(p=>{const r=el('div',null,'row'),s=el('select');for(const o in NAME){const op=el('option',NAME[o]);op.value=o;s.append(op)}s.value=p.k;if(p.est)r.append(el('small','check location'));s.setAttribute('aria-label','Group for '+p.n);s.onchange=()=>{p.k=s.value;render()};const name=el('span',p.n+(p.folder?` · ${p.folder}`:''),'g');tag(p,name);r.append(name,s);return r}));return d}));
  const A=areas();area=Math.max(0,Math.min(area,A.length-1));Q=A[area]?.list||[];
@@ -351,7 +361,7 @@ function draw(stops){$('mapbox').hidden=!stops.length||!G;$('gm').replaceChildre
  const key=stops.map(s=>url(s.p)).join();if(key!=shown){shown=key;fit()}}
 const fit=()=>{map.fitBounds(bounds,40);if(drawn.length<3)map.setZoom(15)};
 $('fit').onclick=fit;
-window.gm_authFailure=()=>{$('keymsg').textContent='Google rejected the key. Check billing, the Maps JavaScript API and the website restriction, then reload.'};
+window.gm_authFailure=()=>{keyBad=true;tidy();$('keymsg').textContent='Google rejected the key. Check billing, the Maps JavaScript API and the website restriction, then reload.'};
 window.mapReady=async()=>{try{const[a,b]=await Promise.all([google.maps.importLibrary('maps'),google.maps.importLibrary('marker')]);G={Map:a.Map,InfoWindow:a.InfoWindow,Marker:b.AdvancedMarkerElement,Pin:b.PinElement};try{Route=(await google.maps.importLibrary('routes')).Route}catch(e){}$('keymsg').textContent='Google Maps loaded. Import your places to see them.';render();refreshAdded().catch(()=>{})}catch(e){$('keymsg').textContent='Google Maps didn’t load. Reload to try again.'}};
 let asked=false;
 function loadMap(){const k=$('key').value.trim();if(!k||asked)return;asked=true;try{localStorage.setItem('fp-gkey',k)}catch(e){}$('keymsg').textContent='Loading Google Maps…';
