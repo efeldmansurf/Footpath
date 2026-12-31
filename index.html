@@ -23,6 +23,9 @@ summary{padding:8px 0;font-weight:700}label input{display:block}svg{width:100%;b
 <div class="row"><input id="city" class="g" placeholder="City or area (for CSV files)" aria-label="City or area"></div>
 <input type="file" id="file" accept=".csv,.kml,.kmz,.json,.geojson" aria-label="Map file">
 <p id="msg" role="status"></p>
+<h3>Add a place</h3>
+<div class="row"><input id="q" class="g" type="search" placeholder="Search Google, e.g. ramen near Gion" aria-label="Search for a place to add"><button id="qgo">Search</button></div>
+<p id="qmsg" role="status"></p><div id="hits"></div>
 <h2>2. Check the groups</h2><button id="sort" hidden>Recheck groups with Claude</button><div id="groups"></div>
 <h2>3. Plan your days</h2>
 <div class="row"><label for="area">Area</label><select id="area"></select></div>
@@ -41,7 +44,7 @@ const load=k=>{try{return JSON.parse(localStorage.getItem(k))}catch(e){return nu
 const MIN={museum:90,restaurant:60,coffee:30,onsen:90,shop:40,bar:60,sight:75},NAME={museum:'Museums and castles',restaurant:'Restaurants',coffee:'Coffee',onsen:'Onsen',shop:'Shopping',bar:'Bars',sight:'Other sights (temples, parks, areas)',skip:'Left out'};
 const FOOD=['restaurant','coffee','bar'],isActivity=p=>p.k in MIN&&!FOOD.includes(p.k),VERB={museum:'Visit',onsen:'Soak',shop:'Shop',sight:'See'};
 let P=load('fp2')||(load('fp')||[]).map(p=>({n:p.n,la:p.la,lo:p.lo,k:'sight'})),info=load('fp2-info')||[],cur=0,sample=null;
-const save=()=>{try{localStorage.setItem('fp2',JSON.stringify(P));localStorage.setItem('fp2-info',JSON.stringify(info))}catch(e){}};
+const save=()=>{try{localStorage.setItem('fp2',JSON.stringify(P.map(p=>p.pid?{...p,d:undefined}:p)));localStorage.setItem('fp2-info',JSON.stringify(info))}catch(e){}};
 const RULES=[['sight',/temple|shrine|information|neighbou?rhood|old part|cooking class|\btour\b/i],['onsen',/onsen|hot spring|bath ?house|public bath|\bspa\b|温泉|no yu/i],['museum',/museum|gallery|castle|博物館|美術館/i],['sight',/garden|\bpark\b|hiking|market|stadium/i],
  ['coffee',/coffee|koffee|caf[eé]|bakery|doughnut|tea house|ice cream/i],['restaurant',/restaurant|ramen|sushi|tempura|tendon|rice bowl|dinner|lunch|bistro|pizza/i],['bar',/\bbars?\b|izakaya|\bpub\b|yokoch|鶏夜/i],['shop',/shop|store|boutique|mall|vintage|books|records|clothing|denim|jeans|watch|knife|jersey|outdoor|beams|mont-bell/i]];
 const guess=t=>RULES.find(r=>r[1].test(t))?.[0]||'sight';
@@ -88,12 +91,45 @@ async function fromCSV(text){const rows=parseCSV(text),h=rows.findIndex(r=>r.som
 function note(n,t){const d=String(t||'').replace(/<[^>]*>/g,' ').replace(/\s+/g,' ').trim().slice(0,200);return d==n?'':d}
 function finish(found,other){if(!found.length){$('msg').textContent='No places with coordinates found in that file.';return}
  // Same list again: refresh descriptions and locations, keeping groups and day edits
- if(found.length==P.length&&found.every(f=>P.some(p=>p.n==f.n))){const moved=new Map();
-  P.forEach(p=>{const f=found.find(f=>f.n==p.n),old=id(p);p.d=f.d||p.d;p.la=f.la;p.lo=f.lo;p.est=f.est;if(id(p)!=old)moved.set(old,p)});
-  Object.values(edits).forEach(days=>days.forEach(d=>d.forEach(s=>{const p=moved.get(s.id);if(p)s.id=id(p)})));
-  for(const k in starts){const p=starts[k]&&moved.get(id(starts[k]));if(p)starts[k]=p}
-  keep();cur=0;area=0;open='';Q=areas()[0].list;suggest();render();$('msg').textContent=`Updated your places (${moved.size} moved). Your groups and day changes are kept.`;return true}
+ const own=P.filter(p=>!p.pid);
+ if(own.length&&found.length==own.length&&found.every(f=>own.some(p=>p.n==f.n))){const moved=new Map();
+  own.forEach(p=>{const f=found.find(f=>f.n==p.n),old=id(p);p.d=f.d||p.d;p.la=f.la;p.lo=f.lo;p.est=f.est;if(id(p)!=old)moved.set(old,p)});
+  relocate(moved);cur=0;area=0;open='';Q=areas()[0].list;suggest();render();$('msg').textContent=`Updated your places (${moved.size} moved). Your groups and day changes are kept.`;return true}
  P=found;cur=0;info=[];area=0;edits={};keep();Q=areas()[0].list;suggest();render();$('msg').textContent=`Imported ${found.length} places`+(other?`, skipped ${other} without a usable point`:'')+'. Check the groups below.'}
+// Saved day changes refer to places by position, so follow any that moved
+function relocate(moved){Object.values(edits).forEach(days=>days.forEach(d=>d.forEach(s=>{const p=moved.get(s.id);if(p)s.id=id(p)})));
+ for(const k in starts){const p=starts[k]&&moved.get(id(starts[k]));if(p)starts[k]=p}keep()}
+// Add a place: search Google, then pick from the results
+let placesLib;
+const text=v=>typeof v=='string'?v:v?.text||'';
+async function places(){if(!placesLib)placesLib=await google.maps.importLibrary('places');return placesLib.Place}
+function kindOf(types,label,name){const t=(types||[]).join(' '),has=r=>r.test(t);
+ if(has(/museum|art_gallery|castle/)||/castle/i.test(name))return'museum';if(has(/public_bath|\bspa\b|sauna/))return'onsen';
+ if(has(/japanese_inn|lodging|hotel|temple|shrine|park|garden|tourist_attraction/)&&!has(/restaurant|cafe|coffee_shop|\bbar\b|store/))return'sight';
+ if(has(/coffee_shop|\bcafe\b|tea_house/))return'coffee';if(has(/\bbar\b|\bpub\b|night_club/))return'bar';if(has(/restaurant/))return'restaurant';if(has(/store|shop|market/))return'shop';return guess(name+' '+label)}
+async function search(){const q=$('q').value.trim(),say=t=>$('qmsg').textContent=t;if(!q)return;$('hits').replaceChildren();
+ if(!G){say('Load the Google map first (your API key, at the top of the page), then search.');return}
+ say('Searching…');$('qgo').disabled=true;
+ try{const Place=await places(),ask={textQuery:q,fields:['id','displayName','location','formattedAddress','primaryTypeDisplayName','types'],language:'en',region:'jp',maxResultCount:5};
+  if(Q.length)ask.locationBias={lat:Q.reduce((t,p)=>t+p.la,0)/Q.length,lng:Q.reduce((t,p)=>t+p.lo,0)/Q.length};
+  const{places:found}=await Place.searchByText(ask);
+  say(found?.length?'Results from Google Maps. To search another city, include its name.':'Nothing found. Try a different name or add the city.');
+  $('hits').replaceChildren(...(found||[]).map(r=>{const n=text(r.displayName),label=text(r.primaryTypeDisplayName),row=el('div',null,'row'),info=el('span',n,'g'),sub=el('small',[label,r.formattedAddress].filter(Boolean).join(' · ')),b=el('button','Add');
+   sub.style.display='block';info.append(sub);b.setAttribute('aria-label','Add '+n);b.onclick=()=>addPlace(r,n,label,b);row.append(info,b);return row}))}
+ catch(e){say('Search didn’t work. In Google Cloud, enable “Places API (New)” and add it to your key’s allowed APIs, then reload.')}
+ $('qgo').disabled=false}
+async function addPlace(r,n,label,b){const la=r.location.lat(),lo=r.location.lng(),say=t=>$('qmsg').textContent=t;
+ if(P.some(p=>p.pid==r.id||(p.n==n&&km(p,{la,lo})<.1))){say(`${n} is already on your list.`);return}
+ b.disabled=true;const p={n,k:kindOf(r.types,label,n),folder:'',pid:r.id,la,lo,d:label};
+ try{await r.fetchFields({fields:['editorialSummary']});p.d=text(r.editorialSummary)||label}catch(e){}
+ P.push(p);area=areas().findIndex(a=>a.list.includes(p));cur=0;info=[];open='';Q=areas()[area].list;suggest();render();b.textContent='Added';
+ say(`Added ${n} to ${NAME[p.k]} in ${areaName}.`+(edits[areaName]?' You’ve changed this area’s days by hand, so tap “Undo my changes” to have it scheduled.':''))}
+// Google allows the place ID to be kept; description and position are refreshed each visit
+async function refreshAdded(){const mine=P.filter(p=>p.pid);if(!mine.length)return;const Place=await places(),moved=new Map();
+ await Promise.all(mine.map(async p=>{try{const r=new Place({id:p.pid,requestedLanguage:'en'});await r.fetchFields({fields:['location','primaryTypeDisplayName','editorialSummary']});
+  const old=id(p);p.d=text(r.editorialSummary)||text(r.primaryTypeDisplayName);if(r.location){p.la=r.location.lat();p.lo=r.location.lng()}if(id(p)!=old)moved.set(old,p)}catch(e){}}));
+ relocate(moved);render()}
+$('qgo').onclick=search;$('q').onkeydown=e=>{if(e.key=='Enter'){e.preventDefault();search()}};
 function fromJSON(j){const list=Array.isArray(j)?j:j.features||j.places||j.locations||[],found=[];let bad=0;
  for(const x of list){const q=x?.properties||x||{},loc=q.location||{},g=x?.geometry?.type=='Point'?x.geometry.coordinates:null;
   const num=(...v)=>{const h=v.find(z=>z!=null&&z!=='');return h==null?NaN:+h};
@@ -177,7 +213,7 @@ $('setfrom').onclick=async()=>{const v=$('from').value.trim(),say=t=>$('frommsg'
  catch(e){say('Claude couldn’t answer just now. Try again.')}$('setfrom').disabled=false};
 const link=(t,u)=>{const a=el('a',t);a.href=u;a.target='_blank';a.rel='noopener';return a};
 function render(){save();
- $('groups').replaceChildren(...Object.keys(NAME).map(k=>{const list=P.filter(p=>p.k==k),d=el('details');d.append(el('summary',`${NAME[k]} (${list.length})`),...list.map(p=>{const r=el('div',null,'row'),s=el('select');for(const o in NAME){const op=el('option',NAME[o]);op.value=o;s.append(op)}s.value=p.k;if(p.est)r.append(el('small','check location'));s.setAttribute('aria-label','Group for '+p.n);s.onchange=()=>{p.k=s.value;render()};const name=el('span',p.n+(p.folder?` · ${p.folder}`:''),'g');if(p.d){const t=el('small',p.d);t.style.display='block';name.append(t)}r.append(name,s);return r}));return d}));
+ $('groups').replaceChildren(...Object.keys(NAME).map(k=>{const list=P.filter(p=>p.k==k),d=el('details');d.append(el('summary',`${NAME[k]} (${list.length})`),...list.map(p=>{const r=el('div',null,'row'),s=el('select');for(const o in NAME){const op=el('option',NAME[o]);op.value=o;s.append(op)}s.value=p.k;if(p.est)r.append(el('small','check location'));s.setAttribute('aria-label','Group for '+p.n);s.onchange=()=>{p.k=s.value;render()};const name=el('span',p.n+(p.folder?` · ${p.folder}`:''),'g');if(p.d){const t=el('small',p.pid?p.d+' · Google Maps':p.d);t.style.display='block';name.append(t)}r.append(name,s);return r}));return d}));
  const A=areas();area=Math.max(0,Math.min(area,A.length-1));Q=A[area]?.list||[];
  $('area').replaceChildren(...A.map((a,i)=>{const o=el('option',`${a.name} (${a.list.length} place${a.list.length>1?'s':''})`);o.value=i;return o}));$('area').value=area;
  areaName=A[area]?.name||'';
@@ -293,7 +329,7 @@ function draw(stops){$('mapbox').hidden=!stops.length||!G;$('gm').replaceChildre
 const fit=()=>{map.fitBounds(bounds,40);if(drawn.length<3)map.setZoom(15)};
 $('fit').onclick=fit;
 window.gm_authFailure=()=>{$('keymsg').textContent='Google rejected the key. Check billing, the Maps JavaScript API and the website restriction, then reload.'};
-window.mapReady=async()=>{try{const[a,b]=await Promise.all([google.maps.importLibrary('maps'),google.maps.importLibrary('marker')]);G={Map:a.Map,InfoWindow:a.InfoWindow,Marker:b.AdvancedMarkerElement,Pin:b.PinElement};try{Route=(await google.maps.importLibrary('routes')).Route}catch(e){}$('keymsg').textContent='Google Maps loaded. Import your places to see them.';render()}catch(e){$('keymsg').textContent='Google Maps didn’t load. Reload to try again.'}};
+window.mapReady=async()=>{try{const[a,b]=await Promise.all([google.maps.importLibrary('maps'),google.maps.importLibrary('marker')]);G={Map:a.Map,InfoWindow:a.InfoWindow,Marker:b.AdvancedMarkerElement,Pin:b.PinElement};try{Route=(await google.maps.importLibrary('routes')).Route}catch(e){}$('keymsg').textContent='Google Maps loaded. Import your places to see them.';render();refreshAdded().catch(()=>{})}catch(e){$('keymsg').textContent='Google Maps didn’t load. Reload to try again.'}};
 let asked=false;
 function loadMap(){const k=$('key').value.trim();if(!k||asked)return;asked=true;try{localStorage.setItem('fp-gkey',k)}catch(e){}$('keymsg').textContent='Loading Google Maps…';
  const t=document.createElement('script');t.src=`https://maps.googleapis.com/maps/api/js?key=${encodeURIComponent(k)}&loading=async&callback=mapReady`;t.onerror=()=>{asked=false;t.remove();$('keymsg').textContent='Could not reach Google Maps. Check your connection and try again.'};document.head.append(t)}
