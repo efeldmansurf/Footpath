@@ -35,14 +35,16 @@ This Firebase `apiKey` is designed to be public: it names the project, and `fire
 decides who can read anything. GitHub may still flag it because it looks like a Google key.
 Never commit a service account file (`*.json` private key). This app doesn't need one.
 
-## 5. Check the rules before inviting anyone
-These have not been run against real Firebase. In **Firestore → Rules → Rules playground**,
-or by trying it:
+## 5. Check your live setup before inviting anyone
+The rules passed 52 checks in Firebase's local emulator. What that can't check is your own project:
+that the rules were published, and that sign-in works on your site.
 - An account that is not in `allow` is told it isn't invited.
-- An invited account can't see another person's private trip.
-- A person removed from a shared trip stops seeing it.
+- Your own account signs in, gets the map without pasting a key, and saves a change.
+- A second invited account can't see your private trips.
 
 ## Not done yet
+- Anyone can complete the Google sign-in step, so strangers may appear under Authentication → Users.
+  They can't read or change anything.
 - A Content-Security-Policy, and Firebase App Check (extra protection against scripted abuse).
 - Members of a shared trip can see each other's email addresses.
 - If two people edit a shared trip at the same moment, the second is told and must redo that change.
