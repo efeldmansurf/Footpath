@@ -87,8 +87,12 @@ async function fromCSV(text){const rows=parseCSV(text),h=rows.findIndex(r=>r.som
 // The short description shown under each name (HTML from map exports is stripped)
 function note(n,t){const d=String(t||'').replace(/<[^>]*>/g,' ').replace(/\s+/g,' ').trim().slice(0,200);return d==n?'':d}
 function finish(found,other){if(!found.length){$('msg').textContent='No places with coordinates found in that file.';return}
- // Same list again: only refresh descriptions, so groups and day edits are kept
- if(found.length==P.length&&found.every(f=>P.some(p=>p.n==f.n))){P.forEach(p=>p.d=found.find(f=>f.n==p.n).d||p.d);render();$('msg').textContent='Updated descriptions. Your groups and day changes are unchanged.';return true}
+ // Same list again: refresh descriptions and locations, keeping groups and day edits
+ if(found.length==P.length&&found.every(f=>P.some(p=>p.n==f.n))){const moved=new Map();
+  P.forEach(p=>{const f=found.find(f=>f.n==p.n),old=id(p);p.d=f.d||p.d;p.la=f.la;p.lo=f.lo;p.est=f.est;if(id(p)!=old)moved.set(old,p)});
+  Object.values(edits).forEach(days=>days.forEach(d=>d.forEach(s=>{const p=moved.get(s.id);if(p)s.id=id(p)})));
+  for(const k in starts){const p=starts[k]&&moved.get(id(starts[k]));if(p)starts[k]=p}
+  keep();cur=0;area=0;open='';Q=areas()[0].list;suggest();render();$('msg').textContent=`Updated your places (${moved.size} moved). Your groups and day changes are kept.`;return true}
  P=found;cur=0;info=[];area=0;edits={};keep();Q=areas()[0].list;suggest();render();$('msg').textContent=`Imported ${found.length} places`+(other?`, skipped ${other} without a usable point`:'')+'. Check the groups below.'}
 function fromJSON(j){const list=Array.isArray(j)?j:j.features||j.places||j.locations||[],found=[];let bad=0;
  for(const x of list){const q=x?.properties||x||{},loc=q.location||{},g=x?.geometry?.type=='Point'?x.geometry.coordinates:null;
