@@ -131,10 +131,10 @@ function addPlace(r,n,b){const la=r.location.lat(),lo=r.location.lng(),say=t=>$(
  b.disabled=true;P.push(p);area=areas().findIndex(a=>a.list.includes(p));cur=0;info=[];open='';Q=areas()[area].list;suggest();render();b.textContent='Added';
  say(`Added ${n} to ${NAME[p.k]} in ${areaName}.`+(edits[areaName]?' You’ve changed this area’s days by hand, so tap “Undo my changes” to have it scheduled.':''))}
 // The place ID can be kept. Fetch a position again only when it is close to 30 days old.
-async function refreshAdded(){const due=[...W,...P.filter(p=>p.pid&&age(p)>25)];if(!due.length)return;const Place=await places(),moved=new Map();
+async function refreshAdded(){const due=[...W,...P.filter(p=>p.pid&&age(p)>25),...Object.values(starts).filter(p=>p?.pid&&(p.la==null||age(p)>25))];if(!due.length)return;const Place=await places(),moved=new Map();
  await Promise.all(due.map(async p=>{try{const r=new Place({id:p.pid});await r.fetchFields({fields:['location']});if(!r.location)return;
-  p.la=r.location.lat();p.lo=r.location.lng();p.at=Date.now();moved.set(p.pid,p);if(W.includes(p)){W.splice(W.indexOf(p),1);P.push(p)}}catch(e){}}));
- relocate(moved);if(P.length){Q=(areas()[area]||areas()[0]).list;suggest()}render()}
+  p.la=r.location.lat();p.lo=r.location.lng();p.at=Date.now();if(!Object.values(starts).includes(p))moved.set(p.pid,p);if(W.includes(p)){W.splice(W.indexOf(p),1);P.push(p)}}catch(e){}}));
+ keep();relocate(moved);if(P.length){Q=(areas()[area]||areas()[0]).list;suggest()}render()}
 // What is shown under each name: the file's note or Google's description on request, then your own note
 function tag(p,name){const line=t=>{const e=el('small',t);e.style.display='block';return e},btn=(t,f)=>{const b=el('button',t);b.onclick=f;return b};
  if(!p.pid&&p.d)name.append(line(p.d));
@@ -168,7 +168,7 @@ function split(n){const a=Q.filter(isActivity);if(!a.length)return Array.from({l
  const cy=a.reduce((s,p)=>s+p.la,0)/a.length,cx=a.reduce((s,p)=>s+p.lo,0)/a.length,ang=p=>Math.atan2(p.la-cy,p.lo-cx);a.sort((p,q)=>ang(p)-ang(q));
  let gap=0,at=0;a.forEach((p,i)=>{const g=(ang(p)-ang(a[(i||a.length)-1])+6.2832)%6.2832;if(g>gap){gap=g;at=i}});const r=[...a.slice(at),...a.slice(0,at)];
  const total=r.reduce((s,p)=>s+MIN[p.k],0),out=Array.from({length:n},()=>[]);let used=0;for(const p of r){out[Math.min(n-1,Math.floor((used+MIN[p.k]/2)/total*n))].push(p);used+=MIN[p.k]}return out}
-function auto(){const n=Math.min(14,Math.max(1,+$('days').value||1)),base=starts[areaName],food=Q.filter(p=>FOOD.includes(p.k)&&!(base&&id(p)==id(base))),left=[];
+function auto(){const n=Math.min(14,Math.max(1,+$('days').value||1)),base=baseOf(areaName),food=Q.filter(p=>FOOD.includes(p.k)&&!(base&&id(p)==id(base))),left=[];
  const days=split(n).map(todo=>{todo=todo.filter(p=>!(base&&id(p)==id(base)));let t=toMin($('start').value),pos=null;const end=toMin($('end').value),out=[],done={};
   const go=(p,label,len)=>{if(pos){const l=leg(pos,p);out.push({t,l,a:pos,p});t+=l.m}out.push({t,p,label,len});t+=len;pos=p};
   const eat=()=>{for(const[label,kind,from,to]of[['Lunch','restaurant',705,870],['Coffee','coffee',900,1020],['Dinner','restaurant',1065,1290],['Drinks','bar',1170,1410]]){if(done[label]||t<from||t>to||(label=='Drinks'&&t>end))continue;const c=food.filter(f=>f.k==kind);if(!c.length)continue;
@@ -183,12 +183,14 @@ const keep=()=>{try{localStorage.setItem('fp2-starts',JSON.stringify(starts));lo
 const DAY=864e5,age=p=>(Date.now()-(p.at||0))/DAY;
 let W=P.filter(p=>p.pid&&(p.la==null||age(p)>30));
 if(W.length){P=P.filter(p=>!W.includes(p));W.forEach(p=>{delete p.la;delete p.lo});save()}
-for(const k in starts)if(starts[k]?.pid&&age(starts[k])>30)delete starts[k];keep();
+for(const k in starts)if(starts[k]?.pid&&age(starts[k])>30){delete starts[k].la;delete starts[k].lo}keep();
+// One start per city, used for every day there
+const baseOf=name=>starts[name]?.la!=null?starts[name]:undefined;
 // Times and travel legs for a fixed order of stops
 function retime(seq){let t=toMin($('start').value),pos=null;const out=[];for(const x of seq){if(pos){const l=leg(pos,x.p);out.push({t,l,a:pos,p:x.p});t+=l.m}out.push({t,...x});t+=x.len;pos=x.p}return out}
 // Once you change a stop, the area keeps your order instead of replanning
 function plan(){const e=edits[areaName],n=Math.min(14,Math.max(1,+$('days').value||1));if(!e||e.length!=n)return auto();
- const by=new Map(Q.filter(p=>p.k!='skip').map(p=>[id(p),p])),base=starts[areaName],used=new Set();
+ const by=new Map(Q.filter(p=>p.k!='skip').map(p=>[id(p),p])),base=baseOf(areaName),used=new Set();
  const days=e.map(d=>retime([...(base?[{p:base,label:'Start',len:0}]:[]),...d.filter(x=>by.has(x.id)&&!(base&&id(base)==x.id)).map(x=>{used.add(x.id);return{p:by.get(x.id),label:x.label,len:x.len,pin:x.pin}})]));
  const free=[...by.values()].filter(p=>!used.has(id(p))&&!(base&&id(p)==id(base)));return{days,left:free.filter(isActivity),spare:free.filter(p=>FOOD.includes(p.k)),edited:1}}
 // Swap one stop for another place (or remove it when there is no replacement)
@@ -200,7 +202,7 @@ function change(R,old,next){const d=R.days.map(day=>day.filter(s=>!s.l&&s.label!
 const saved=R=>R.days.map(day=>day.filter(s=>!s.l&&s.label!='Start').map(s=>({p:s.p,label:s.label,len:s.len,pin:s.pin})));
 const TARGET={Lunch:720,Coffee:930,Dinner:1110,Drinks:1230};
 // Travel time plus how far meals drift from their usual hour
-function cost(order){const base=starts[areaName],r=retime([...(base?[{p:base,label:'Start',len:0}]:[]),...order]);return r.reduce((t,s)=>t+(s.l?s.l.m:TARGET[s.label]?Math.abs(s.t-TARGET[s.label])*.5:0),0)}
+function cost(order){const base=baseOf(areaName),r=retime([...(base?[{p:base,label:'Start',len:0}]:[]),...order]);return r.reduce((t,s)=>t+(s.l?s.l.m:TARGET[s.label]?Math.abs(s.t-TARGET[s.label])*.5:0),0)}
 // Pinned stops keep their position while the others are swapped around them until nothing improves
 function optimise(day){const d=[...day];let best=cost(d),better=true;while(better){better=false;for(let i=0;i<d.length;i++)for(let j=i+1;j<d.length;j++){if(d[i].pin||d[j].pin)continue;[d[i],d[j]]=[d[j],d[i]];const c=cost(d);if(c<best-.5){best=c;better=true}else[d[i],d[j]]=[d[j],d[i]]}}return d}
 function store(R,days){edits[areaName]=days.map(d=>d.map(x=>({id:id(x.p),label:x.label,len:x.len,pin:x.pin})));open='';sel=-1;keep();render()}
@@ -220,7 +222,7 @@ function dragHandle(R,card,n){const h=el('button','↕ Drag','grip');h.setAttrib
  return h}
 function chooser(R,p){const box=el('div',null,'row'),pick=el('select',null,'g'),del=el('button','Delete without replacing');
  const where=new Map();R.days.forEach((d,i)=>d.forEach(s=>{if(!s.l)where.set(id(s.p),i)}));
- const base=starts[areaName],list=Q.filter(x=>x.k==p.k&&id(x)!=id(p)&&where.get(id(x))!==cur&&!(base&&id(x)==id(base))).sort((a,b)=>km(p,a)-km(p,b));
+ const base=baseOf(areaName),list=Q.filter(x=>x.k==p.k&&id(x)!=id(p)&&where.get(id(x))!==cur&&!(base&&id(x)==id(base))).sort((a,b)=>km(p,a)-km(p,b));
  const first=el('option',list.length?'Replace with…':'Nothing else in this category');first.value='';pick.append(first);
  list.forEach((x,i)=>{const o=el('option',`${x.n} (${km(p,x).toFixed(1)} km${where.has(id(x))?', swap with Day '+(where.get(id(x))+1):''})`);o.value=i;pick.append(o)});
  pick.setAttribute('aria-label','Replacement for '+p.n);pick.onchange=()=>{if(pick.value!=='')change(R,p,list[+pick.value])};del.onclick=()=>change(R,p);box.append(pick,del);return box}
@@ -233,7 +235,16 @@ $('setfrom').onclick=async()=>{const v=$('from').value.trim(),say=t=>$('frommsg'
  if(!v){use(undefined,'Starting location cleared.');return}
  let p=fromText(v);if(p){use(p,`Every ${name} day now starts at ${p.n}.`);return}
  if(/^https?:/i.test(v)){say('That link has no location in it. Type the place name instead.');return}
- if(!sample){say('Choose a place from your list, or enter coordinates such as 35.681, 139.767.');return}
+ if(G){$('setfrom').disabled=true;say('Searching Google…');
+  try{const ask={textQuery:v,fields:['id','displayName','location','formattedAddress'],language:'en',region:'jp',maxResultCount:1},mid=Q.length&&{lat:Q.reduce((t,p)=>t+p.la,0)/Q.length,lng:Q.reduce((t,p)=>t+p.lo,0)/Q.length};
+   if(mid)ask.locationBias=mid;
+   const r=(await (await places()).searchByText(ask)).places?.[0],la=r?.location.lat(),lo=r?.location.lng();
+   if(!r)say('Google couldn’t find that. Try a fuller name or address.');
+   else if(mid&&km({la,lo},{la:mid.lat,lo:mid.lng})>40)say(`The closest match, ${text(r.displayName)}, is far from ${name}. Add the city to your search, or pick that city in the Area list first.`);
+   else use({n:v,pid:r.id,la,lo,at:Date.now()},`Every ${name} day now starts at ${text(r.displayName)}, ${r.formattedAddress} (Google Maps). Not right? Type a fuller name.`)}
+  catch(e){say('Search didn’t work. Check that “Places API (New)” is enabled for your key.')}
+  $('setfrom').disabled=false;return}
+ if(!sample){say('Load the Google map first to search for a hotel or address.');return}
  $('setfrom').disabled=true;say('Looking it up…');
  try{const r=await sample.json(`Give the coordinates of "${v}" in or near ${name}, Japan if the area is in Japan. Reply with only JSON [latitude,longitude], or null if you do not know it. Do not guess.`);
   if(Array.isArray(r)&&isFinite(r[0])&&isFinite(r[1]))use({n:v,la:+r[0],lo:+r[1]},`Starting at ${v}. Claude estimated this location, so check it on the map.`);else say('Couldn’t find that. Try a fuller name or paste a full Google Maps link.')}
@@ -241,6 +252,7 @@ $('setfrom').onclick=async()=>{const v=$('from').value.trim(),say=t=>$('frommsg'
 const link=(t,u)=>{const a=el('a',t);a.href=u;a.target='_blank';a.rel='noopener';return a};
 // Setup steps fold away once the map has loaded and there are places; the button brings them back
 let showSetup=false,keyBad=false;
+let startShown;
 function tidy(){const ready=!!G&&P.length>0&&!keyBad;$('setup').hidden=!ready;$('keybox').hidden=$('importbox').hidden=ready&&!showSetup;
  $('setup').textContent=showSetup?'Hide map key and import':'Change map key or import a file';$('setup').setAttribute('aria-expanded',String(!ready||showSetup))}
 $('setup').onclick=()=>{showSetup=!showSetup;tidy()};
@@ -248,16 +260,17 @@ function render(){save();tidy();
  const shownGroups=new Set([...$('groups').querySelectorAll('details[open]')].map(x=>x.dataset.k));
  $('groups').replaceChildren(...Object.keys(NAME).map(k=>{const list=P.filter(p=>p.k==k),d=el('details');d.dataset.k=k;d.open=shownGroups.has(k);d.append(el('summary',`${NAME[k]} (${list.length})`),...list.map(p=>{const r=el('div',null,'row'),s=el('select');for(const o in NAME){const op=el('option',NAME[o]);op.value=o;s.append(op)}s.value=p.k;if(p.est)r.append(el('small','check location'));s.setAttribute('aria-label','Group for '+p.n);s.onchange=()=>{p.k=s.value;render()};const name=el('span',p.n+(p.folder?` · ${p.folder}`:''),'g');tag(p,name);r.append(name,s);return r}));return d}));
  const A=areas();area=Math.max(0,Math.min(area,A.length-1));Q=A[area]?.list||[];
- $('area').replaceChildren(...A.map((a,i)=>{const o=el('option',`${a.name} (${a.list.length} place${a.list.length>1?'s':''})`);o.value=i;return o}));$('area').value=area;
+ $('area').replaceChildren(...A.map((a,i)=>{const o=el('option',`${a.name} (${a.list.length} place${a.list.length>1?'s':''})`);if(baseOf(a.name))o.textContent+=' ★';o.value=i;return o}));$('area').value=area;
  areaName=A[area]?.name||'';
  $('names').replaceChildren(...Q.map(p=>{const o=el('option');o.value=p.n;return o}));
- $('from').value=starts[areaName]?.n||'';
+ $('from').value=starts[areaName]?.n||'';$('from').placeholder=`Hotel, station or address for ${areaName||'this city'}`;
+ if(areaName!==startShown){startShown=areaName;$('frommsg').textContent=starts[areaName]?`Every ${areaName} day starts at ${starts[areaName].n}.`:''}
  const R=plan();$('reset').hidden=!R.edited;cur=Math.min(cur,R.days.length-1);
  $('tabs').replaceChildren(...R.days.map((_,i)=>{const b=el('button','Day '+(i+1),i==cur?'on':'');b.onclick=()=>{cur=i;open='';sel=-1;render()};return b}));
  const d=R.days[cur],stops=d.filter(s=>!s.l);
  const late=d.length&&d.at(-1).t+(d.at(-1).len||0)>toMin($('end').value);
  $('sum').textContent=stops.length?`${stops.filter(s=>s.label!='Start').length} stops${late?', running past your end time':''}, about ${d.filter(s=>s.l&&!s.l.ride).reduce((a,s)=>a+s.l.d,0).toFixed(1)} km on foot.`:'Nothing planned yet. Import a map with places in it.';
- $('day').replaceChildren(...d.map(s=>{const e=el('div',null,'item'+(s.l?' leg':FOOD.includes(s.p.k)?' food':''));if(s.l)e.append(`${hm(s.t)} · ${s.l.mode?LABEL[s.l.mode]:s.l.taxi?'Taxi':s.l.ride?'Transit':'Walk'} about ${s.l.m} min `,link('Directions',`https://www.google.com/maps/dir/?api=1&origin=${s.a.la},${s.a.lo}&destination=${s.p.la},${s.p.lo}&travelmode=${s.l.mode?GMODE[s.l.mode]:s.l.taxi?'driving':s.l.ride?'transit':'walking'}`),optionTools(s.a,s.p,s.t));else e.append(el('b',`${hm(s.t)} · ${s.label}: ${s.p.n}`),el('br'),el('small',s.label=='Start'?'':s.len+' min '));if(!s.l&&s.label!='Start'){const n=stops.filter(x=>x.label!='Start').indexOf(s);e.classList.add('tile');e.dataset.n=n;e.prepend(dragHandle(R,e,n));
+ $('day').replaceChildren(...d.map(s=>{const e=el('div',null,'item'+(s.l?' leg':FOOD.includes(s.p.k)?' food':''));if(s.l)e.append(`${hm(s.t)} · ${s.l.mode?LABEL[s.l.mode]:s.l.taxi?'Taxi':s.l.ride?'Transit':'Walk'} about ${s.l.m} min `,link('Directions',`https://www.google.com/maps/dir/?api=1&origin=${s.a.la},${s.a.lo}&destination=${s.p.la},${s.p.lo}&travelmode=${s.l.mode?GMODE[s.l.mode]:s.l.taxi?'driving':s.l.ride?'transit':'walking'}`),optionTools(s.a,s.p,s.t));else e.append(el('b',`${hm(s.t)} · ${s.label=='Start'?'★ ':''}${s.label}: ${s.p.n}`),el('br'),el('small',s.label=='Start'?'':s.len+' min '));if(!s.l&&s.label!='Start'){const n=stops.filter(x=>x.label!='Start').indexOf(s);e.classList.add('tile');e.dataset.n=n;e.prepend(dragHandle(R,e,n));
  if(s.pin){const u=el('button','Unpin');u.onclick=()=>{const days=saved(R);days[cur][n].pin=false;days[cur]=optimise(days[cur]);store(R,days)};e.append(el('small','Pinned here '),u,' ')}
  const b=el('button',open==id(s.p)?'Cancel':'Delete and replace');b.onclick=()=>{open=open==id(s.p)?'':id(s.p);render()};e.append(b);if(open==id(s.p))e.append(chooser(R,s.p))}return e}));
  for(const[t,l]of[['Didn’t fit (add a day or end later)',R.left],['Other restaurants, coffee and bars',R.spare]])if(l.length){const x=el('details');x.append(el('summary',`${t} (${l.length})`),el('p',l.map(p=>p.n).join(', ')));$('day').append(x)}
@@ -316,7 +329,8 @@ const isNearGoogle=(a,b,r)=>{const t=(r.legs||[]).flatMap(l=>l.steps||[]).map(s=
 const cached=(k,make)=>{if(!routes.has(k))routes.set(k,make().catch(e=>{routes.delete(k);throw e}));return routes.get(k)};
 function drawRoutes(stops){$('lines').replaceChildren();const rows=[];const run=++routeRun;let pending=stops.length-1,missing=0,failed='';
  const note=t=>$('routemsg').textContent=t;note('');
- const say=(i,t)=>{rows[i]=`Stop ${i+1} to ${i+2}: ${t}`;$('lines').replaceChildren(...rows.filter(Boolean).map(x=>el('p',x)))};
+ const home=stops[0]?.label=='Start'?0:1,called=i=>i+home?`Stop ${i+home}`:'Start';
+ const say=(i,t)=>{rows[i]=`${called(i)} to ${called(i+1)}: ${t}`;$('lines').replaceChildren(...rows.filter(Boolean).map(x=>el('p',x)))};
  stops.slice(1).forEach(async(s,i)=>{const a=stops[i].p,b=s.p,from={lat:a.la,lng:a.lo},to={lat:b.la,lng:b.lo},pk=pairKey(a,b),ride=leg(a,b).ride,japan=inJapan(a)&&inJapan(b);
   const dash=new google.maps.Polyline({map,path:[from,to],strokeOpacity:0,icons:[{icon:{path:'M 0,-1 0,1',strokeColor:'#0b6e5f',strokeOpacity:1,scale:3},offset:'0',repeat:'14px'}]});drawn.push(dash);
   const google_=(mode,fields)=>cached(pk+mode,async()=>{if(!Route)throw new Error('routes library not loaded');return Route.computeRoutes({origin:from,destination:to,travelMode:mode,fields})});
@@ -348,15 +362,16 @@ function drawRoutes(stops){$('lines').replaceChildren();const rows=[];const run=
 function draw(stops){$('mapbox').hidden=!stops.length||!G;$('gm').replaceChildren();if(!stops.length){shown='';return}
  const url=p=>p.la+','+p.lo;
  for(let i=0;i<stops.length;i+=4){const part=stops.slice(i,i+5).map(s=>s.p);if(i&&part.length<2)break;
-  $('gm').append(link(part.length<2?`Open stop ${i+1} in Google Maps`:`Stops ${i+1} to ${i+part.length} in Google Maps`,part.length<2?`https://www.google.com/maps/search/?api=1&query=${url(part[0])}`:`https://www.google.com/maps/dir/?api=1&origin=${url(part[0])}&destination=${url(part.at(-1))}&waypoints=${part.slice(1,-1).map(url).join('%7C')}`))}
+  $('gm').append(link(part.length<2?`Open stop ${i+(stops[0].label=='Start'?0:1)} in Google Maps`:`${i||stops[0].label!='Start'?'Stops '+(i+(stops[0].label=='Start'?0:1)):'Start'} to ${i+part.length-(stops[0].label=='Start'?1:0)} in Google Maps`,part.length<2?`https://www.google.com/maps/search/?api=1&query=${url(part[0])}`:`https://www.google.com/maps/dir/?api=1&origin=${url(part[0])}&destination=${url(part.at(-1))}&waypoints=${part.slice(1,-1).map(url).join('%7C')}`))}
  if(!G){$('mapbox').hidden=false;$('map').hidden=$('fit').hidden=true;return}
  $('map').hidden=$('fit').hidden=false;
  if(!map){map=new G.Map($('map'),{center:{lat:35.68,lng:139.76},zoom:12,mapId:'DEMO_MAP_ID',gestureHandling:'cooperative'});info_=new G.InfoWindow()}
  drawn.forEach(o=>o.setMap?o.setMap(null):o.map=null);drawn=[];info_.close();bounds=new google.maps.LatLngBounds();
  const path=stops.map(s=>({lat:s.p.la,lng:s.p.lo}));
  drawRoutes(stops);
- stops.forEach((s,i)=>{const pin=new G.Pin({glyphText:String(i+1),background:'#f2b705',borderColor:'#17302e',glyphColor:'#17302e'}),m=new G.Marker({map,position:path[i],title:s.p.n,gmpClickable:true,content:pin});
-  m.addEventListener('gmp-click',()=>{const box=el('div');box.append(el('b',`${i+1}. ${s.p.n}`),el('br'),`${s.label} at ${hm(s.t)}. `,s.p.note?el('div',s.p.note):'',link('Open in Google Maps',`https://www.google.com/maps/search/?api=1&query=${url(s.p)}`));info_.setContent(box);info_.open({map,anchor:m})});
+ const home=stops[0]?.label=='Start'?0:1;
+ stops.forEach((s,i)=>{const star=s.label=='Start',pin=new G.Pin(star?{glyphText:'★',glyphColor:'#fff',background:'#c0392b',borderColor:'#fff',scale:1.4}:{glyphText:String(i+home),background:'#f2b705',borderColor:'#17302e',glyphColor:'#17302e'}),m=new G.Marker({map,position:path[i],title:s.p.n,gmpClickable:true,content:pin});
+  m.addEventListener('gmp-click',()=>{const box=el('div');box.append(el('b',star?`★ ${s.p.n}`:`${i+home}. ${s.p.n}`),el('br'),`${s.label} at ${hm(s.t)}. `,s.p.note?el('div',s.p.note):'',link('Open in Google Maps',`https://www.google.com/maps/search/?api=1&query=${url(s.p)}`));info_.setContent(box);info_.open({map,anchor:m})});
   drawn.push(m);bounds.extend(path[i])});
  const key=stops.map(s=>url(s.p)).join();if(key!=shown){shown=key;fit()}}
 const fit=()=>{map.fitBounds(bounds,40);if(drawn.length<3)map.setZoom(15)};
