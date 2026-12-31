@@ -10,7 +10,8 @@ body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 system-ui,san
 p,small{color:var(--mute)}input,select,button{font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:6px;padding:7px;min-width:0;max-width:100%}
 .on{background:var(--go);color:var(--on);border-color:var(--go)}.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:8px 0}.g{flex:1}a{color:var(--go)}
 summary{padding:8px 0;font-weight:700}label input{display:block}svg{width:100%;background:var(--card);border-radius:12px}
-.item{border-left:4px solid var(--go);padding:6px 0 6px 12px}.leg{border-left-style:dotted;color:var(--mute)}.food{border-color:var(--mark)}#map{height:420px;border-radius:12px}#map .gm-style-iw{color:#17302e}#map .gm-style-iw a{color:#0b6e5f}
+.item{border-left:4px solid var(--go);padding:6px 0 6px 12px}.leg{border-left-style:dotted;color:var(--mute)}.food{border-color:var(--mark)}.tile{background:var(--card);border-radius:8px;padding:8px 8px 8px 12px;margin:4px 0}
+.grip{float:right;cursor:grab;touch-action:none;user-select:none;-webkit-user-select:none}.dragging{opacity:.5}.over{outline:3px dashed var(--go)}#map{height:420px;border-radius:12px}#map .gm-style-iw{color:#17302e}#map .gm-style-iw a{color:#0b6e5f}
 </style></head><body><main>
 <h1>Footpath</h1><p>Your map, planned day by day.</p>
 <h2>Google map key</h2>
@@ -28,7 +29,7 @@ summary{padding:8px 0;font-weight:700}label input{display:block}svg{width:100%;b
 <div class="row"><label>Days<input type="number" id="days" value="3" min="1" max="14" style="width:70px"></label><label>Start<input type="time" id="start" value="09:00"></label><label>End<input type="time" id="end" value="20:30"></label><label>Longest walk (min)<input type="number" id="max" value="25" style="width:90px"></label></div>
 <div class="row"><input id="from" class="g" list="names" placeholder="Start from: hotel, station or address" aria-label="Starting location"><datalist id="names"></datalist><button id="setfrom">Set start</button></div>
 <p id="frommsg" role="status"></p>
-<div class="row" id="tabs"></div><button id="reset" hidden>Undo my changes to this area</button><p id="sum"></p><div id="mapbox" hidden><div id="map" role="region" aria-label="Google map of this day’s stops"></div><div class="row"><button id="fit">Show all stops</button></div><p id="routemsg" role="status"></p><small>Solid lines are Google routes (green walking, purple transit). Dashed lines only join stops. Walking routes are in beta and may miss sidewalks or footpaths.</small><div class="row" id="gm"></div></div><div id="day"></div>
+<div class="row" id="tabs"></div><button id="reset" hidden>Undo my changes to this area</button><p id="sum"></p><div id="mapbox" hidden><div id="map" role="region" aria-label="Google map of this day’s stops"></div><div class="row"><button id="fit">Show all stops</button></div><p id="routemsg" role="status"></p><div id="lines"></div><small>Solid green is walking and purple is train or bus. Dashed lines only join stops. Walking routes are in beta and may miss sidewalks or footpaths. Train routes in Japan come from <a href="https://transitous.org/sources" target="_blank" rel="noopener">Transitous and its data sources</a>.</small><div class="row" id="gm"></div></div><div id="day"></div>
 <small>Order and travel times are estimates from straight-line distance. Opening hours aren’t included, so check them. Directions links show current routes and departures.</small>
 <h2>See your stops on Google Maps</h2>
 <p>Download this area’s plan, then on a computer open Google My Maps, create a map, choose <b>Import</b> and pick the file. Use Latitude and Longitude for position and Name for titles.</p>
@@ -112,14 +113,35 @@ function retime(seq){let t=toMin($('start').value),pos=null;const out=[];for(con
 // Once you change a stop, the area keeps your order instead of replanning
 function plan(){const e=edits[areaName],n=Math.min(14,Math.max(1,+$('days').value||1));if(!e||e.length!=n)return auto();
  const by=new Map(Q.filter(p=>p.k!='skip').map(p=>[id(p),p])),base=starts[areaName],used=new Set();
- const days=e.map(d=>retime([...(base?[{p:base,label:'Start',len:0}]:[]),...d.filter(x=>by.has(x.id)&&!(base&&id(base)==x.id)).map(x=>{used.add(x.id);return{p:by.get(x.id),label:x.label,len:x.len}})]));
+ const days=e.map(d=>retime([...(base?[{p:base,label:'Start',len:0}]:[]),...d.filter(x=>by.has(x.id)&&!(base&&id(base)==x.id)).map(x=>{used.add(x.id);return{p:by.get(x.id),label:x.label,len:x.len,pin:x.pin}})]));
  const free=[...by.values()].filter(p=>!used.has(id(p))&&!(base&&id(p)==id(base)));return{days,left:free.filter(p=>p.k!='food'),spare:free.filter(p=>p.k=='food'),edited:1}}
 // Swap one stop for another place (or remove it when there is no replacement)
-function change(R,old,next){const d=R.days.map(day=>day.filter(s=>!s.l&&s.label!='Start').map(s=>({id:id(s.p),label:s.label,len:s.len})));
+function change(R,old,next){const d=R.days.map(day=>day.filter(s=>!s.l&&s.label!='Start').map(s=>({id:id(s.p),label:s.label,len:s.len,pin:s.pin})));
  const find=k=>{for(const day of d){const i=day.findIndex(x=>x.id==k);if(i>-1)return[day,i]}},[day,i]=find(id(old));
  if(!next)day.splice(i,1);else{const other=find(id(next)),was=day[i];
-  day[i]={id:id(next),label:was.label,len:was.len};if(other)other[0][other[1]]={...other[0][other[1]],id:id(old)}}
+  day[i]={id:id(next),label:was.label,len:was.len,pin:was.pin};if(other)other[0][other[1]]={...other[0][other[1]],id:id(old)}}
  edits[areaName]=d;open='';sel=-1;keep();render()}
+const saved=R=>R.days.map(day=>day.filter(s=>!s.l&&s.label!='Start').map(s=>({p:s.p,label:s.label,len:s.len,pin:s.pin})));
+const TARGET={Lunch:720,Coffee:930,Dinner:1110};
+// Travel time plus how far meals drift from their usual hour
+function cost(order){const base=starts[areaName],r=retime([...(base?[{p:base,label:'Start',len:0}]:[]),...order]);return r.reduce((t,s)=>t+(s.l?s.l.m:TARGET[s.label]?Math.abs(s.t-TARGET[s.label])*.5:0),0)}
+// Pinned stops keep their position while the others are swapped around them until nothing improves
+function optimise(day){const d=[...day];let best=cost(d),better=true;while(better){better=false;for(let i=0;i<d.length;i++)for(let j=i+1;j<d.length;j++){if(d[i].pin||d[j].pin)continue;[d[i],d[j]]=[d[j],d[i]];const c=cost(d);if(c<best-.5){best=c;better=true}else[d[i],d[j]]=[d[j],d[i]]}}return d}
+function store(R,days){edits[areaName]=days.map(d=>d.map(x=>({id:id(x.p),label:x.label,len:x.len,pin:x.pin})));open='';sel=-1;keep();render()}
+function move(R,from,to){const days=saved(R),old=days[cur];if(from==to||to<0||to>=old.length)return;
+ const out=Array(old.length);out[to]={...old[from],pin:true};
+ const put=(x,i)=>{while(out[i%out.length])i++;out[i%out.length]=x};
+ old.forEach((x,i)=>{if(i!=from&&x.pin)put(x,i)});let k=0;for(const x of old.filter((x,i)=>i!=from&&!x.pin)){while(out[k])k++;out[k]=x}
+ days[cur]=optimise(out);store(R,days)}
+let sel=-1;
+function dragHandle(R,card,n){const h=el('button','↕ Drag','grip');h.setAttribute('aria-label','Drag to move this stop, or press the up and down arrow keys');let target=null;
+ const clear=()=>{target?.classList.remove('over');card.classList.remove('dragging');target=null};
+ h.onpointerdown=e=>{e.preventDefault();h.setPointerCapture(e.pointerId);card.classList.add('dragging')};
+ h.onpointermove=e=>{if(!card.classList.contains('dragging'))return;if(e.clientY<70)scrollBy(0,-14);else if(e.clientY>innerHeight-70)scrollBy(0,14);
+  const t=document.elementFromPoint(e.clientX,e.clientY)?.closest('.tile');if(t!=target){target?.classList.remove('over');target=t;if(t&&t!=card)t.classList.add('over')}};
+ h.onpointerup=()=>{const to=target?+target.dataset.n:n;clear();move(R,n,to)};h.onpointercancel=clear;
+ h.onkeydown=e=>{const step=e.key=='ArrowUp'?-1:e.key=='ArrowDown'?1:0;if(!step)return;e.preventDefault();move(R,n,n+step);document.querySelectorAll('.grip')[Math.max(0,n+step)]?.focus()};
+ return h}
 function chooser(R,p){const box=el('div',null,'row'),pick=el('select',null,'g'),del=el('button','Delete without replacing');
  const where=new Map();R.days.forEach((d,i)=>d.forEach(s=>{if(!s.l)where.set(id(s.p),i)}));
  const base=starts[areaName],list=Q.filter(x=>x.k==p.k&&id(x)!=id(p)&&where.get(id(x))!==cur&&!(base&&id(x)==id(base))).sort((a,b)=>km(p,a)-km(p,b));
@@ -153,15 +175,31 @@ function render(){save();
  const d=R.days[cur],stops=d.filter(s=>!s.l);
  const late=d.length&&d.at(-1).t+(d.at(-1).len||0)>toMin($('end').value);
  $('sum').textContent=stops.length?`${stops.filter(s=>s.label!='Start').length} stops${late?', running past your end time':''}, about ${d.filter(s=>s.l&&!s.l.ride).reduce((a,s)=>a+s.l.d,0).toFixed(1)} km on foot.`:'Nothing planned yet. Import a map with places in it.';
- $('day').replaceChildren(...d.map(s=>{const e=el('div',null,'item'+(s.l?' leg':s.p.k=='food'?' food':''));if(s.l)e.append(`${hm(s.t)} · ${s.l.ride?'Transit':'Walk'} about ${s.l.m} min `,link('Directions',`https://www.google.com/maps/dir/?api=1&origin=${s.a.la},${s.a.lo}&destination=${s.p.la},${s.p.lo}&travelmode=${s.l.ride?'transit':'walking'}`));else e.append(el('b',`${hm(s.t)} · ${s.label}: ${s.p.n}`),el('br'),el('small',s.label=='Start'?'':s.len+' min '));if(!s.l&&s.label!='Start'){const b=el('button',open==id(s.p)?'Cancel':'Delete and replace');b.onclick=()=>{open=open==id(s.p)?'':id(s.p);render()};e.append(b);if(open==id(s.p))e.append(chooser(R,s.p))}return e}));
+ $('day').replaceChildren(...d.map(s=>{const e=el('div',null,'item'+(s.l?' leg':s.p.k=='food'?' food':''));if(s.l)e.append(`${hm(s.t)} · ${s.l.ride?'Transit':'Walk'} about ${s.l.m} min `,link('Directions',`https://www.google.com/maps/dir/?api=1&origin=${s.a.la},${s.a.lo}&destination=${s.p.la},${s.p.lo}&travelmode=${s.l.ride?'transit':'walking'}`));else e.append(el('b',`${hm(s.t)} · ${s.label}: ${s.p.n}`),el('br'),el('small',s.label=='Start'?'':s.len+' min '));if(!s.l&&s.label!='Start'){const n=stops.filter(x=>x.label!='Start').indexOf(s);e.classList.add('tile');e.dataset.n=n;e.prepend(dragHandle(R,e,n));
+ if(s.pin){const u=el('button','Unpin');u.onclick=()=>{const days=saved(R);days[cur][n].pin=false;days[cur]=optimise(days[cur]);store(R,days)};e.append(el('small','Pinned here '),u,' ')}
+ const b=el('button',open==id(s.p)?'Cancel':'Delete and replace');b.onclick=()=>{open=open==id(s.p)?'':id(s.p);render()};e.append(b);if(open==id(s.p))e.append(chooser(R,s.p))}return e}));
  for(const[t,l]of[['Didn’t fit (add a day or end later)',R.left],['Other food spots',R.spare]])if(l.length){const x=el('details');x.append(el('summary',`${t} (${l.length})`),el('p',l.map(p=>p.n).join(', ')));$('day').append(x)}
  $('info').replaceChildren(...info.map(t=>el('p',t)));draw(stops)}
 let map,G,info_,drawn=[],bounds,shown='',Route,routeRun=0;const routes=new Map();
 // Each leg starts as a dashed line and is replaced by Google's route when one comes back
-function drawRoutes(stops){const run=++routeRun;let pending=0,missing=0,failed='';const note=t=>$('routemsg').textContent=t;note('');
+const inJapan=p=>p.la>30&&p.la<46&&p.lo>129&&p.lo<146;
+function decode(str,precision){const f=10**precision,out=[];let i=0,la=0,lo=0;const next=()=>{let b,shift=0,r=0;do{b=str.charCodeAt(i++)-63;r|=(b&31)<<shift;shift+=5}while(b>=32);return r&1?~(r>>1):r>>1};
+ while(i<str.length){la+=next();lo+=next();out.push({lat:la/f,lng:lo/f})}return out}
+// A weekday-independent estimate: tomorrow at the leg's local time
+async function transitous(a,b,mins){const off=Math.round(a.lo/15),day=new Date(Date.now()+864e5).toISOString().slice(0,10),when=new Date(Date.parse(day+'T00:00:00Z')+(mins-off*60)*6e4).toISOString();
+ const res=await fetch(`https://api.transitous.org/api/v6/plan?fromPlace=${a.la},${a.lo}&toPlace=${b.la},${b.lo}&time=${when}`);if(!res.ok)throw new Error('Transitous '+res.status);
+ const list=((await res.json()).itineraries||[]).filter(x=>x.legs.some(l=>l.mode!='WALK'));return list.sort((x,y)=>Date.parse(x.endTime)-Date.parse(y.endTime))[0]||null}
+function drawRoutes(stops){$('lines').replaceChildren();const rows=[];const run=++routeRun;let pending=0,missing=0,failed='';const note=t=>$('routemsg').textContent=t;note('');
  stops.slice(1).forEach(async(s,i)=>{const a=stops[i].p,b=s.p,from={lat:a.la,lng:a.lo},to={lat:b.la,lng:b.lo},mode=leg(a,b).ride?'TRANSIT':'WALKING',key=[a.la,a.lo,b.la,b.lo,mode].join();
   const dash=new google.maps.Polyline({map,path:[from,to],strokeOpacity:0,icons:[{icon:{path:'M 0,-1 0,1',strokeColor:'#0b6e5f',strokeOpacity:1,scale:3},offset:'0',repeat:'14px'}]});drawn.push(dash);
-  if(!Route){note('Routes didn\u2019t load, so dashed lines show stop order only.');return}pending++;
+  const japan=mode=='TRANSIT'&&inJapan(a)&&inJapan(b);
+  if(!Route&&!japan){note('Google routes didn\u2019t load, so some dashed lines show stop order only.');return}pending++;
+  if(japan){const tk='jp'+key;try{if(!routes.has(tk))routes.set(tk,transitous(a,b,stops[i].t+(stops[i].len||0)));const it=await routes.get(tk);if(run!=routeRun)return;
+    if(it){dash.setMap(null);const names=[];for(const l of it.legs){const g=l.legGeometry;if(!g?.points)continue;const walk=l.mode=='WALK';drawn.push(new google.maps.Polyline({map,path:decode(g.points,g.precision??6),strokeColor:walk?'#0b6e5f':'#7a3db8',strokeWeight:walk?3:5}));
+      if(!walk)names.push(`${l.displayName||l.routeShortName||l.mode.toLowerCase()} from ${l.from?.name||'station'} to ${l.to?.name||'station'}`)}
+     rows[i]=`Stop ${i+1} to ${i+2}: ${names.join(', then ')}`;$('lines').replaceChildren(...rows.filter(Boolean).map(t=>el('p',t)))}else missing++}
+   catch(e){routes.delete(tk);missing++}
+   if(run!=routeRun||--pending)return;note(failed?`Google couldn\u2019t return routes: ${failed}.`:missing?`${missing} leg${missing>1?'s':''} couldn\u2019t be routed (shown dashed). Tap Directions in the schedule instead.`:'');return}
   try{if(!routes.has(key))routes.set(key,Route.computeRoutes({origin:from,destination:to,travelMode:mode,fields:['path']}));
    const r=(await routes.get(key)).routes?.[0];if(run!=routeRun)return;
    if(r){dash.setMap(null);for(const line of r.createPolylines()){line.setOptions({strokeColor:mode=='TRANSIT'?'#7a3db8':'#0b6e5f',strokeWeight:4});line.setMap(map);drawn.push(line)}}else missing++}
