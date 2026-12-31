@@ -1,5 +1,5 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Footpath</title><meta name="claude:search" content="A walking-first trip planner. Import a CSV, KML, KMZ or JSON file of places, sort places into sights, shops and food, and get a day-by-day itinerary with walking or transit legs and a route sketch.">
+<title>Footpath</title><meta name="claude:search" content="A walking-first trip planner. Import a CSV, KML, KMZ or JSON file of places, sort places into museums and castles, restaurants, coffee, onsen, shopping and bars, and get a day-by-day itinerary with walking or transit legs and a route sketch.">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
 <style>
 :root{--bg:#eef1f0;--card:#fff;--ink:#17302e;--mute:#566b69;--line:#c9d3d1;--go:#0b6e5f;--on:#fff;--mark:#f2b705;color-scheme:light}
@@ -26,7 +26,7 @@ summary{padding:8px 0;font-weight:700}label input{display:block}svg{width:100%;b
 <h2>2. Check the groups</h2><button id="sort" hidden>Recheck groups with Claude</button><div id="groups"></div>
 <h2>3. Plan your days</h2>
 <div class="row"><label for="area">Area</label><select id="area"></select></div>
-<div class="row"><label>Days<input type="number" id="days" value="3" min="1" max="14" style="width:70px"></label><label>Start<input type="time" id="start" value="09:00"></label><label>End<input type="time" id="end" value="20:30"></label><label>Longest walk (min)<input type="number" id="max" value="25" style="width:90px"></label></div>
+<div class="row"><label>Days<input type="number" id="days" value="3" min="1" max="14" style="width:70px"></label><label>Start<input type="time" id="start" value="09:00"></label><label>End<input type="time" id="end" value="20:30"></label><label>Longest walk between stops (miles)<input type="number" id="max" value="1.25" min="0.1" step="0.05" style="width:90px"></label><label>Longest walk to a station or bus stop (miles)<input type="number" id="stopmax" value="0.5" min="0.1" step="0.05" style="width:90px"></label></div>
 <div class="row"><input id="from" class="g" list="names" placeholder="Start from: hotel, station or address" aria-label="Starting location"><datalist id="names"></datalist><button id="setfrom">Set start</button></div>
 <p id="frommsg" role="status"></p>
 <div class="row" id="tabs"></div><button id="reset" hidden>Undo my changes to this area</button><p id="sum"></p><div id="mapbox" hidden><div id="map" role="region" aria-label="Google map of this day’s stops"></div><div class="row"><button id="fit">Show all stops</button></div><p id="routemsg" role="status"></p><div id="lines"></div><small>Solid green is walking, purple is train or bus, and orange is a taxi route. Dashed lines only join stops. Walking routes are in beta and may miss sidewalks or footpaths. Train routes in Japan come from <a href="https://transitous.org/sources" target="_blank" rel="noopener">Transitous and its data sources</a>.</small><div class="row" id="gm"></div></div><div id="day"></div>
@@ -38,10 +38,14 @@ summary{padding:8px 0;font-weight:700}label input{display:block}svg{width:100%;b
 </main><script>
 const $=i=>document.getElementById(i),el=(t,x,c)=>{const e=document.createElement(t);if(x!=null)e.textContent=x;if(c)e.className=c;return e};
 const load=k=>{try{return JSON.parse(localStorage.getItem(k))}catch(e){return null}};
-const MIN={sight:75,shop:40,food:60},NAME={sight:'Places of interest',shop:'Shops',food:'Food and drink',skip:'Left out'};
+const MIN={museum:90,restaurant:60,coffee:30,onsen:90,shop:40,bar:60,sight:75},NAME={museum:'Museums and castles',restaurant:'Restaurants',coffee:'Coffee',onsen:'Onsen',shop:'Shopping',bar:'Bars',sight:'Other sights (temples, parks, areas)',skip:'Left out'};
+const FOOD=['restaurant','coffee','bar'],isActivity=p=>p.k in MIN&&!FOOD.includes(p.k),VERB={museum:'Visit',onsen:'Soak',shop:'Shop',sight:'See'};
 let P=load('fp2')||(load('fp')||[]).map(p=>({n:p.n,la:p.la,lo:p.lo,k:'sight'})),info=load('fp2-info')||[],cur=0,sample=null;
 const save=()=>{try{localStorage.setItem('fp2',JSON.stringify(P));localStorage.setItem('fp2-info',JSON.stringify(info))}catch(e){}};
-const guess=t=>/neighbou?rhood|old part|temple|shrine|garden|\bpark\b|onsen|hiking|museum|博物館|cooking class|\btour\b|market|stadium|hotel|\binn\b/i.test(t)?'sight':/restaurant|ramen|sushi|tempura|tendon|rice bowl|caf[eé]|coffee|koffee|bakery|\bbars?\b|izakaya|food|dinner|lunch|bistro|pizza|tea house|doughnut|ice cream/i.test(t)?'food':/shop|store|boutique|mall|vintage|books|records|clothing|denim|jeans|watch|knife|jersey|outdoor|beams|mont-bell/i.test(t)?'shop':'sight';
+const RULES=[['sight',/temple|shrine|information|neighbou?rhood|old part|cooking class|\btour\b/i],['onsen',/onsen|hot spring|bath ?house|public bath|\bspa\b|温泉|no yu/i],['museum',/museum|gallery|castle|博物館|美術館/i],['sight',/garden|\bpark\b|hiking|market|stadium/i],
+ ['coffee',/coffee|koffee|caf[eé]|bakery|doughnut|tea house|ice cream/i],['restaurant',/restaurant|ramen|sushi|tempura|tendon|rice bowl|dinner|lunch|bistro|pizza/i],['bar',/\bbars?\b|izakaya|\bpub\b|yokoch|鶏夜/i],['shop',/shop|store|boutique|mall|vintage|books|records|clothing|denim|jeans|watch|knife|jersey|outdoor|beams|mont-bell/i]];
+const guess=t=>RULES.find(r=>r[1].test(t))?.[0]||'sight';
+for(const p of P)if(p.k=='food'){const k=guess(p.n);p.k=FOOD.includes(k)?k:'restaurant'}else if(p.k=='sight')p.k=guess(p.n);
 // The first half of a Google Maps place ID in a link is an S2 map cell, which gives the location
 function cell(hex){const id=BigInt(hex),face=Number(id>>61n),IJ=[[0,1,3,2],[0,2,3,1],[3,2,0,1],[3,1,0,2]],turn=[1,0,0,3];let o=face&1,i=0,j=0;
  for(let k=0;k<30;k++){const pos=Number((id>>BigInt(59-2*k))&3n),ij=IJ[o][pos];i=i*2+(ij>>1);j=j*2+(ij&1);o^=turn[pos]}
@@ -54,7 +58,7 @@ function areas(){const left=[...P],out=[];while(left.length){const g=[left.shift
   out.push({name:near&&near[1]<45?near[0]:'Near '+g[0].n,list:g})}
  return out.sort((a,b)=>b.list.length-a.list.length)}
 let area=0,Q=[];
-const suggest=()=>{$('days').value=Math.min(14,Math.max(1,Math.ceil(Q.filter(p=>p.k=='sight'||p.k=='shop').reduce((s,p)=>s+MIN[p.k],0)/480)))};
+const suggest=()=>{$('days').value=Math.min(14,Math.max(1,Math.ceil(Q.filter(isActivity).reduce((s,p)=>s+MIN[p.k],0)/480)))};
 $('file').onchange=async e=>{const f=e.target.files[0];if(!f)return;try{if(/csv$/i.test(f.name)){await fromCSV(await f.text());e.target.value='';return}if(/json$/i.test(f.name)){finish(...fromJSON(JSON.parse(await f.text())));e.target.value='';return}let text;if(/kmz$/i.test(f.name)){const z=await JSZip.loadAsync(f);text=await z.file(/\.kml$/i)[0].async('string')}else text=await f.text();
  const x=new DOMParser().parseFromString(text,'text/xml'),get=(n,t)=>n.getElementsByTagName(t)[0]?.textContent.trim()||'';let other=0;const found=[];
  for(const m of x.getElementsByTagName('Placemark')){const pt=m.getElementsByTagName('Point')[0];if(!pt){other++;continue}const[lo,la]=get(pt,'coordinates').split(',').map(Number);if(!isFinite(la)||!isFinite(lo))continue;
@@ -91,20 +95,21 @@ function fromJSON(j){const list=Array.isArray(j)?j:j.features||j.places||j.locat
   let k=guess(folder);if(k=='sight')k=guess(n+' '+(q.description||''));found.push({n,la,lo,k,folder})}
  return[found,bad]}
 const km=(a,b)=>Math.hypot(b.la-a.la,(b.lo-a.lo)*Math.cos(a.la*Math.PI/180))*111*1.3;
-const leg=(a,b)=>{const x=taxis.get(pairKey(a,b));if(x)return{d:x.d,m:x.m,ride:1,taxi:1};const d=km(a,b),w=d*12.5,t=10+d*3.3;return w>+$('max').value&&t<w?{d,m:Math.round(t),ride:1}:{d,m:Math.max(1,Math.round(w))}};
+const maxKm=(i,fallback)=>(+$(i).value>0?+$(i).value:fallback)*1.609;
+const leg=(a,b)=>{const x=taxis.get(pairKey(a,b));if(x)return{d:x.d,m:x.m,ride:1,taxi:1};const d=km(a,b),w=d*12.5,t=10+d*3.3;return d>maxKm('max',1.25)?{d,m:Math.round(t),ride:1}:{d,m:Math.max(1,Math.round(w))}};
 const toMin=t=>+t.slice(0,2)*60+ +t.slice(3),hm=m=>String(Math.floor(m/60)%24).padStart(2,'0')+':'+String(Math.round(m)%60).padStart(2,'0');
-function split(n){const a=Q.filter(p=>p.k=='sight'||p.k=='shop');if(!a.length)return Array.from({length:n},()=>[]);
+function split(n){const a=Q.filter(isActivity);if(!a.length)return Array.from({length:n},()=>[]);
  const cy=a.reduce((s,p)=>s+p.la,0)/a.length,cx=a.reduce((s,p)=>s+p.lo,0)/a.length,ang=p=>Math.atan2(p.la-cy,p.lo-cx);a.sort((p,q)=>ang(p)-ang(q));
  let gap=0,at=0;a.forEach((p,i)=>{const g=(ang(p)-ang(a[(i||a.length)-1])+6.2832)%6.2832;if(g>gap){gap=g;at=i}});const r=[...a.slice(at),...a.slice(0,at)];
  const total=r.reduce((s,p)=>s+MIN[p.k],0),out=Array.from({length:n},()=>[]);let used=0;for(const p of r){out[Math.min(n-1,Math.floor((used+MIN[p.k]/2)/total*n))].push(p);used+=MIN[p.k]}return out}
-function auto(){const n=Math.min(14,Math.max(1,+$('days').value||1)),base=starts[areaName],food=Q.filter(p=>p.k=='food'&&!(base&&id(p)==id(base))),left=[];
+function auto(){const n=Math.min(14,Math.max(1,+$('days').value||1)),base=starts[areaName],food=Q.filter(p=>FOOD.includes(p.k)&&!(base&&id(p)==id(base))),left=[];
  const days=split(n).map(todo=>{todo=todo.filter(p=>!(base&&id(p)==id(base)));let t=toMin($('start').value),pos=null;const end=toMin($('end').value),out=[],done={};
   const go=(p,label,len)=>{if(pos){const l=leg(pos,p);out.push({t,l,a:pos,p});t+=l.m}out.push({t,p,label,len});t+=len;pos=p};
-  const eat=()=>{for(const[label,from,to,len]of[['Lunch',705,870,60],['Coffee',900,1020,30],['Dinner',1065,1290,75]]){if(done[label]||t<from||t>to)continue;const c=food.filter(f=>/caf|coffee|koffee|tea|bakery|doughnut/i.test(f.n)==(label=='Coffee'));if(!c.length)continue;
-    const from_=pos||todo[0]||c[0];c.sort((a,b)=>km(from_,a)-km(from_,b));if(pos&&km(pos,c[0])>6)continue;done[label]=1;food.splice(food.indexOf(c[0]),1);go(c[0],label,len)}};
+  const eat=()=>{for(const[label,kind,from,to]of[['Lunch','restaurant',705,870],['Coffee','coffee',900,1020],['Dinner','restaurant',1065,1290],['Drinks','bar',1170,1410]]){if(done[label]||t<from||t>to||(label=='Drinks'&&t>end))continue;const c=food.filter(f=>f.k==kind);if(!c.length)continue;
+    const from_=pos||todo[0]||c[0];c.sort((a,b)=>km(from_,a)-km(from_,b));if(pos&&km(pos,c[0])>6)continue;done[label]=1;food.splice(food.indexOf(c[0]),1);go(c[0],label,MIN[kind])}};
   if(base)go(base,'Start',0);
-  while(todo.length){eat();let i=0;if(pos)todo.forEach((p,j)=>{if(km(pos,p)<km(pos,todo[i]))i=j});const p=todo.splice(i,1)[0];if(t+(pos?leg(pos,p).m:0)+MIN[p.k]>end){left.push(p);continue}go(p,p.k=='shop'?'Shop':'See',MIN[p.k])}
-  eat();return out});return{days,left,spare:food}}
+  while(todo.length){eat();let i=0;if(pos)todo.forEach((p,j)=>{if(km(pos,p)<km(pos,todo[i]))i=j});const p=todo.splice(i,1)[0];if(t+(pos?leg(pos,p).m:0)+MIN[p.k]>end){left.push(p);continue}go(p,VERB[p.k],MIN[p.k])}
+  eat();eat();return out});return{days,left,spare:food}}
 const id=p=>p.n+'|'+p.la+'|'+p.lo;
 let starts=load('fp2-starts')||{},edits=load('fp2-edits')||{},areaName='',open='';
 const keep=()=>{try{localStorage.setItem('fp2-starts',JSON.stringify(starts));localStorage.setItem('fp2-edits',JSON.stringify(edits))}catch(e){}};
@@ -114,7 +119,7 @@ function retime(seq){let t=toMin($('start').value),pos=null;const out=[];for(con
 function plan(){const e=edits[areaName],n=Math.min(14,Math.max(1,+$('days').value||1));if(!e||e.length!=n)return auto();
  const by=new Map(Q.filter(p=>p.k!='skip').map(p=>[id(p),p])),base=starts[areaName],used=new Set();
  const days=e.map(d=>retime([...(base?[{p:base,label:'Start',len:0}]:[]),...d.filter(x=>by.has(x.id)&&!(base&&id(base)==x.id)).map(x=>{used.add(x.id);return{p:by.get(x.id),label:x.label,len:x.len,pin:x.pin}})]));
- const free=[...by.values()].filter(p=>!used.has(id(p))&&!(base&&id(p)==id(base)));return{days,left:free.filter(p=>p.k!='food'),spare:free.filter(p=>p.k=='food'),edited:1}}
+ const free=[...by.values()].filter(p=>!used.has(id(p))&&!(base&&id(p)==id(base)));return{days,left:free.filter(isActivity),spare:free.filter(p=>FOOD.includes(p.k)),edited:1}}
 // Swap one stop for another place (or remove it when there is no replacement)
 function change(R,old,next){const d=R.days.map(day=>day.filter(s=>!s.l&&s.label!='Start').map(s=>({id:id(s.p),label:s.label,len:s.len,pin:s.pin})));
  const find=k=>{for(const day of d){const i=day.findIndex(x=>x.id==k);if(i>-1)return[day,i]}},[day,i]=find(id(old));
@@ -122,7 +127,7 @@ function change(R,old,next){const d=R.days.map(day=>day.filter(s=>!s.l&&s.label!
   day[i]={id:id(next),label:was.label,len:was.len,pin:was.pin};if(other)other[0][other[1]]={...other[0][other[1]],id:id(old)}}
  edits[areaName]=d;open='';sel=-1;keep();render()}
 const saved=R=>R.days.map(day=>day.filter(s=>!s.l&&s.label!='Start').map(s=>({p:s.p,label:s.label,len:s.len,pin:s.pin})));
-const TARGET={Lunch:720,Coffee:930,Dinner:1110};
+const TARGET={Lunch:720,Coffee:930,Dinner:1110,Drinks:1230};
 // Travel time plus how far meals drift from their usual hour
 function cost(order){const base=starts[areaName],r=retime([...(base?[{p:base,label:'Start',len:0}]:[]),...order]);return r.reduce((t,s)=>t+(s.l?s.l.m:TARGET[s.label]?Math.abs(s.t-TARGET[s.label])*.5:0),0)}
 // Pinned stops keep their position while the others are swapped around them until nothing improves
@@ -175,10 +180,10 @@ function render(){save();
  const d=R.days[cur],stops=d.filter(s=>!s.l);
  const late=d.length&&d.at(-1).t+(d.at(-1).len||0)>toMin($('end').value);
  $('sum').textContent=stops.length?`${stops.filter(s=>s.label!='Start').length} stops${late?', running past your end time':''}, about ${d.filter(s=>s.l&&!s.l.ride).reduce((a,s)=>a+s.l.d,0).toFixed(1)} km on foot.`:'Nothing planned yet. Import a map with places in it.';
- $('day').replaceChildren(...d.map(s=>{const e=el('div',null,'item'+(s.l?' leg':s.p.k=='food'?' food':''));if(s.l)e.append(`${hm(s.t)} · ${s.l.taxi?'Taxi':s.l.ride?'Transit':'Walk'} about ${s.l.m} min `,link('Directions',`https://www.google.com/maps/dir/?api=1&origin=${s.a.la},${s.a.lo}&destination=${s.p.la},${s.p.lo}&travelmode=${s.l.taxi?'driving':s.l.ride?'transit':'walking'}`));else e.append(el('b',`${hm(s.t)} · ${s.label}: ${s.p.n}`),el('br'),el('small',s.label=='Start'?'':s.len+' min '));if(!s.l&&s.label!='Start'){const n=stops.filter(x=>x.label!='Start').indexOf(s);e.classList.add('tile');e.dataset.n=n;e.prepend(dragHandle(R,e,n));
+ $('day').replaceChildren(...d.map(s=>{const e=el('div',null,'item'+(s.l?' leg':FOOD.includes(s.p.k)?' food':''));if(s.l)e.append(`${hm(s.t)} · ${s.l.taxi?'Taxi':s.l.ride?'Transit':'Walk'} about ${s.l.m} min `,link('Directions',`https://www.google.com/maps/dir/?api=1&origin=${s.a.la},${s.a.lo}&destination=${s.p.la},${s.p.lo}&travelmode=${s.l.taxi?'driving':s.l.ride?'transit':'walking'}`));else e.append(el('b',`${hm(s.t)} · ${s.label}: ${s.p.n}`),el('br'),el('small',s.label=='Start'?'':s.len+' min '));if(!s.l&&s.label!='Start'){const n=stops.filter(x=>x.label!='Start').indexOf(s);e.classList.add('tile');e.dataset.n=n;e.prepend(dragHandle(R,e,n));
  if(s.pin){const u=el('button','Unpin');u.onclick=()=>{const days=saved(R);days[cur][n].pin=false;days[cur]=optimise(days[cur]);store(R,days)};e.append(el('small','Pinned here '),u,' ')}
  const b=el('button',open==id(s.p)?'Cancel':'Delete and replace');b.onclick=()=>{open=open==id(s.p)?'':id(s.p);render()};e.append(b);if(open==id(s.p))e.append(chooser(R,s.p))}return e}));
- for(const[t,l]of[['Didn’t fit (add a day or end later)',R.left],['Other food spots',R.spare]])if(l.length){const x=el('details');x.append(el('summary',`${t} (${l.length})`),el('p',l.map(p=>p.n).join(', ')));$('day').append(x)}
+ for(const[t,l]of[['Didn’t fit (add a day or end later)',R.left],['Other restaurants, coffee and bars',R.spare]])if(l.length){const x=el('details');x.append(el('summary',`${t} (${l.length})`),el('p',l.map(p=>p.n).join(', ')));$('day').append(x)}
  $('info').replaceChildren(...info.map(t=>el('p',t)));draw(stops)}
 let map,G,info_,drawn=[],bounds,shown='',Route,routeRun=0;const routes=new Map();
 // Each leg starts as a dashed line and is replaced by Google's route when one comes back
@@ -197,28 +202,27 @@ async function askTransitous(a,b,mins){const off=Math.round(a.lo/15),day=new Dat
 // Legs where no public transport was found near either end of a long walk
 const taxis=new Map(),pairKey=(a,b)=>[a.la,a.lo,b.la,b.lo].join();let again;
 const redo=()=>{clearTimeout(again);again=setTimeout(()=>document.querySelector('.dragging')?redo():render(),300)};
-const NEAR=.805; // half a mile, in km
 const gap=(p,lat,lng)=>km(p,{la:lat,lo:lng})/1.3;
 const point=l=>l&&[typeof l.lat=='function'?l.lat():l.lat??l.latitude,typeof l.lng=='function'?l.lng():l.lng??l.longitude];
-const close=(p,l)=>{const q=point(l);return !q||q[0]==null||gap(p,q[0],q[1])<=NEAR};
-const isNearJapan=(a,b,it)=>{const t=it.legs.filter(l=>l.mode!='WALK');return t.length&&gap(a,t[0].from.lat,t[0].from.lon)<=NEAR&&gap(b,t.at(-1).to.lat,t.at(-1).to.lon)<=NEAR};
+const close=(p,l)=>{const q=point(l);return !q||q[0]==null||gap(p,q[0],q[1])<=maxKm('stopmax',.5)};
+const isNearJapan=(a,b,it)=>{const t=it.legs.filter(l=>l.mode!='WALK');return t.length&&gap(a,t[0].from.lat,t[0].from.lon)<=maxKm('stopmax',.5)&&gap(b,t.at(-1).to.lat,t.at(-1).to.lon)<=maxKm('stopmax',.5)};
 const isNearGoogle=(a,b,r)=>{const t=(r.legs||[]).flatMap(l=>l.steps||[]).map(s=>s.transitDetails).filter(Boolean);return !t.length||close(a,t[0].departureStop?.location)&&close(b,t.at(-1).arrivalStop?.location)};
 const cached=(k,make)=>{if(!routes.has(k))routes.set(k,make().catch(e=>{routes.delete(k);throw e}));return routes.get(k)};
 function drawRoutes(stops){$('lines').replaceChildren();const rows=[];const run=++routeRun;let pending=stops.length-1,missing=0,failed='';
  const note=t=>$('routemsg').textContent=t;note('');
  const say=(i,t)=>{rows[i]=`Stop ${i+1} to ${i+2}: ${t}`;$('lines').replaceChildren(...rows.filter(Boolean).map(x=>el('p',x)))};
- stops.slice(1).forEach(async(s,i)=>{const a=stops[i].p,b=s.p,from={lat:a.la,lng:a.lo},to={lat:b.la,lng:b.lo},pk=pairKey(a,b),long=gap(a,b.la,b.lo)*1.3*12.5>25,ride=leg(a,b).ride,japan=inJapan(a)&&inJapan(b);
+ stops.slice(1).forEach(async(s,i)=>{const a=stops[i].p,b=s.p,from={lat:a.la,lng:a.lo},to={lat:b.la,lng:b.lo},pk=pairKey(a,b),ride=leg(a,b).ride,japan=inJapan(a)&&inJapan(b);
   const dash=new google.maps.Polyline({map,path:[from,to],strokeOpacity:0,icons:[{icon:{path:'M 0,-1 0,1',strokeColor:'#0b6e5f',strokeOpacity:1,scale:3},offset:'0',repeat:'14px'}]});drawn.push(dash);
   const google_=(mode,fields)=>cached(pk+mode,async()=>{if(!Route)throw new Error('routes library not loaded');return Route.computeRoutes({origin:from,destination:to,travelMode:mode,fields})});
   const paint=(r,color)=>{dash.setMap(null);for(const line of r.createPolylines()){line.setOptions({strokeColor:color,strokeWeight:4});line.setMap(map);drawn.push(line)}};
   try{let found=null,taxi=taxis.has(pk);
-   if(!taxi&&(ride||long)){
+   if(!taxi&&(ride)){
     if(japan){const list=await cached(pk+'jp',()=>transitous(a,b,stops[i].t+(stops[i].len||0)));found=list.find(it=>isNearJapan(a,b,it))||null}
     else{const r=(await google_('TRANSIT',['path','legs'])).routes?.[0];found=r&&isNearGoogle(a,b,r)?r:null}
-    taxi=!found&&long}
+    taxi=!found&&ride}
    if(taxi){const r=(await google_('DRIVING',['path','durationMillis','distanceMeters'])).routes?.[0];
     if(r){if(!taxis.has(pk)){taxis.set(pk,{m:Math.max(1,Math.round(r.durationMillis/6e4)),d:r.distanceMeters/1000});redo()}
-     if(run!=routeRun)return;paint(r,'#d35400');const x=taxis.get(pk);say(i,`taxi, about ${x.m} min, ${x.d.toFixed(1)} km. No public transport was found within 0.5 miles.`)}else if(run==routeRun)missing++}
+     if(run!=routeRun)return;paint(r,'#d35400');const x=taxis.get(pk);say(i,`taxi, about ${x.m} min, ${x.d.toFixed(1)} km. No public transport was found within ${+(maxKm('stopmax',.5)/1.609).toFixed(2)} miles.`)}else if(run==routeRun)missing++}
    else if(ride&&found&&japan){if(run!=routeRun)return;dash.setMap(null);const names=[];for(const l of found.legs){const g=l.legGeometry;if(!g?.points)continue;const walk=l.mode=='WALK';drawn.push(new google.maps.Polyline({map,path:decode(g.points,g.precision??6),strokeColor:walk?'#0b6e5f':'#7a3db8',strokeWeight:walk?3:5}));
        if(!walk)names.push(`${/BUS|COACH/.test(l.mode)?'bus':l.mode.toLowerCase().replace(/_/g,' ')} ${l.displayName||l.routeShortName||''} from ${l.from?.name||'stop'} to ${l.to?.name||'stop'}`)}
      say(i,names.join(', then '))}
@@ -253,7 +257,7 @@ $('loadmap').onclick=()=>{if(asked){try{localStorage.setItem('fp-gkey',$('key').
 $('forget').onclick=()=>{try{localStorage.removeItem('fp-gkey')}catch(e){}location.reload()};
 try{$('key').value=localStorage.getItem('fp-gkey')||''}catch(e){}
 async function run(b,fn){b.disabled=true;$('msg').textContent='Asking Claude…';try{await fn();render();$('msg').textContent='Done.'}catch(e){$('msg').textContent='Claude couldn’t answer just now. Try again.'}b.disabled=false}
-$('sort').onclick=()=>run($('sort'),async()=>{for(let i=0;i<P.length;i+=60){const part=P.slice(i,i+60);const r=await sample.json('Classify each map pin as "sight", "shop" or "food". Reply with only a JSON array of strings, same order and length. Pins: '+JSON.stringify(part.map(p=>[p.n,p.folder||''])));part.forEach((p,j)=>{if(p.k!='skip'&&MIN[r[j]])p.k=r[j]})}});
+$('sort').onclick=()=>run($('sort'),async()=>{for(let i=0;i<P.length;i+=60){const part=P.slice(i,i+60);const r=await sample.json('Classify each map pin as "museum" (including castles), "restaurant", "coffee", "onsen", "shop", "bar" or "sight". Reply with only a JSON array of strings, same order and length. Pins: '+JSON.stringify(part.map(p=>[p.n,p.folder||''])));part.forEach((p,j)=>{if(p.k!='skip'&&MIN[r[j]])p.k=r[j]})}});
 $('area').onchange=()=>{area=+$('area').value;cur=0;info=[];open='';$('frommsg').textContent='';Q=areas()[area].list;suggest();render()};
 $('guide').onclick=()=>{if(!P.length)return;run($('guide'),async()=>{const r=await sample.json(`A traveller will visit places near these coordinates: ${Q.slice(0,30).map(p=>p.n+' ('+p.la.toFixed(3)+','+p.lo.toFixed(3)+')').join('; ')}. Give up to 6 short practical notes on public transit there: main modes, typical daytime and evening frequency in minutes for bus and rail, fare or day passes and how to pay, last service. Say when unsure. Reply with only a JSON array of strings.`);info=['General guidance from Claude’s memory, which may be out of date. Confirm with the local operator.',...r.map(String)]})};
 let downloads=null;
@@ -262,7 +266,8 @@ function csv(){const q=v=>`"${String(v).replace(/"/g,'""')}"`,rows=[['Name','Day
  return rows.map(r=>r.map(q).join(',')).join('\r\n')}
 $('export').onclick=async()=>{try{const name=($('area').selectedOptions[0]?.text.split(' (')[0]||'trip').replace(/[^\p{L}\p{N} ]/gu,'');await downloads.save({filename:`Footpath ${name}.csv`,data:'\uFEFF'+csv()});$('exmsg').textContent='File saved.'}catch(e){$('exmsg').textContent='The file wasn’t saved. Try the button again.'}};
 downloads={save:async({filename,data})=>{const a=el('a');a.href=URL.createObjectURL(new Blob([data],{type:'text/csv'}));a.download=filename;a.click()}};$('export').hidden=false;
-for(const i of ['days','start','end','max'])$(i).onchange=render;
+for(const i of ['days','start','end'])$(i).onchange=render;
+for(const i of ['max','stopmax']){const v=load('fp-'+i);if(v)$(i).value=v;$(i).onchange=()=>{try{localStorage.setItem('fp-'+i,JSON.stringify($(i).value))}catch(e){}taxis.clear();render()}}
 render();loadMap();
 (async()=>{try{sample=await window.claude.use('sample')}catch(e){}$('sort').hidden=$('guide').hidden=!sample})();
 </script></body></html>
