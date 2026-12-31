@@ -1,0 +1,50 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Anything not listed below is refused.
+    function email() { return request.auth.token.email.lower(); }
+    function verified() {
+      return request.auth != null
+        && request.auth.token.email_verified == true
+        && request.auth.token.firebase.sign_in_provider == 'google.com';
+    }
+    function invited() {
+      return verified() && exists(/databases/$(database)/documents/allow/$(email()));
+    }
+    function validTrip() {
+      let t = request.resource.data;
+      return t.keys().hasOnly(['name', 'owner', 'members', 'data', 'rev', 'updatedAt', 'by'])
+        && t.name is string && t.name.size() <= 60
+        && t.data is string && t.data.size() < 900000
+        && t.members is list && t.members.size() >= 1 && t.members.size() <= 10
+        && t.by == email();
+    }
+
+    // The invite list is edited only in the Firebase console.
+    match /allow/{who} {
+      allow get: if verified() && who == email();
+      allow list, write: if false;
+    }
+    // The shared Maps key: invited people can read it, nobody can change it from the app.
+    match /config/maps {
+      allow get: if invited();
+      allow write: if false;
+    }
+    match /trips/{trip} {
+      allow read: if invited() && email() in resource.data.members;
+      allow create: if invited() && validTrip()
+        && request.resource.data.owner == request.auth.uid
+        && request.resource.data.members == [email()]
+        && request.resource.data.rev == 1;
+      // rev must go up by one, so an out-of-date copy can't overwrite newer changes.
+      allow update: if invited() && validTrip()
+        && email() in resource.data.members
+        && request.resource.data.rev == resource.data.rev + 1
+        && request.resource.data.owner == resource.data.owner
+        && (resource.data.owner == request.auth.uid
+          ? email() in request.resource.data.members
+          : request.resource.data.diff(resource.data).affectedKeys().hasOnly(['data', 'rev', 'updatedAt', 'by']));
+      allow delete: if invited() && resource.data.owner == request.auth.uid;
+    }
+  }
+}

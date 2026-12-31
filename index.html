@@ -1,6 +1,6 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Footpath</title><meta name="claude:search" content="A walking-first trip planner. Import a CSV, KML, KMZ or JSON file of places, sort places into museums and castles, restaurants, coffee, onsen, shopping and bars, and get a day-by-day itinerary with walking or transit legs and a route sketch.">
-<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+<script src="vendor/jszip.min.js"></script>
 <style>
 :root{--bg:#eef1f0;--card:#fff;--ink:#17302e;--mute:#566b69;--line:#c9d3d1;--go:#0b6e5f;--on:#fff;--mark:#f2b705;color-scheme:light}
 @media(prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#101c1b;--card:#182927;--ink:#e7efed;--mute:#9db2af;--line:#304543;--go:#5fd0ba;--on:#082420;color-scheme:dark}}
@@ -14,6 +14,7 @@ summary{padding:8px 0;font-weight:700}label input{display:block}svg{width:100%;b
 .grip{float:right;cursor:grab;touch-action:none;user-select:none;-webkit-user-select:none}.dragging{opacity:.5}.over{outline:3px dashed var(--go)}#map{height:420px;border-radius:12px}#map .gm-style-iw{color:#17302e}#map .gm-style-iw a{color:#0b6e5f}
 </style></head><body><main>
 <h1>Footpath</h1><p>Your map, planned day by day.</p>
+<div id="account" hidden></div>
 <button id="setup" hidden>Change map key or import a file</button>
 <div id="keybox">
 <h2>Google map key</h2>
@@ -49,7 +50,7 @@ const load=k=>{try{return JSON.parse(localStorage.getItem(k))}catch(e){return nu
 const MIN={museum:90,restaurant:60,coffee:30,onsen:90,shop:40,bar:60,sight:75},NAME={museum:'Museums and castles',restaurant:'Restaurants',coffee:'Coffee',onsen:'Onsen',shop:'Shopping',bar:'Bars',sight:'Other sights (temples, parks, areas)',skip:'Left out'};
 const FOOD=['restaurant','coffee','bar'],isActivity=p=>p.k in MIN&&!FOOD.includes(p.k),VERB={museum:'Visit',onsen:'Soak',shop:'Shop',sight:'See'};
 let P=load('fp2')||(load('fp')||[]).map(p=>({n:p.n,la:p.la,lo:p.lo,k:'sight'})),info=load('fp2-info')||[],cur=0,sample=null;
-const save=()=>{try{localStorage.setItem('fp2',JSON.stringify([...P,...W].map(p=>p.pid?{...p,d:undefined,gd:undefined}:p)));localStorage.setItem('fp2-info',JSON.stringify(info))}catch(e){}};
+const save=()=>{try{localStorage.setItem('fp2',JSON.stringify([...P,...W].map(p=>p.pid?{...p,d:undefined,gd:undefined}:p)));localStorage.setItem('fp2-info',JSON.stringify(info))}catch(e){}window.changed?.()};
 const RULES=[['sight',/temple|shrine|information|neighbou?rhood|old part|cooking class|\btour\b/i],['onsen',/onsen|hot spring|bath ?house|public bath|\bspa\b|温泉|no yu/i],['museum',/museum|gallery|castle|博物館|美術館/i],['sight',/garden|\bpark\b|hiking|market|stadium/i],
  ['coffee',/coffee|koffee|caf[eé]|bakery|doughnut|tea house|ice cream/i],['restaurant',/restaurant|ramen|sushi|tempura|tendon|rice bowl|dinner|lunch|bistro|pizza/i],['bar',/\bbars?\b|izakaya|\bpub\b|yokoch|鶏夜/i],['shop',/shop|store|boutique|mall|vintage|books|records|clothing|denim|jeans|watch|knife|jersey|outdoor|beams|mont-bell/i]];
 const guess=t=>RULES.find(r=>r[1].test(t))?.[0]||'sight';
@@ -197,7 +198,7 @@ function auto(){const n=Math.min(14,Math.max(1,+$('days').value||1)),base=baseOf
   eat();eat();return out});return{days,left,spare:food}}
 const id=p=>p.pid||p.n+'|'+p.la+'|'+p.lo;
 let starts=load('fp2-starts')||{},edits=load('fp2-edits')||{},areaName='',open='';
-const keep=()=>{try{localStorage.setItem('fp2-starts',JSON.stringify(starts));localStorage.setItem('fp2-edits',JSON.stringify(edits))}catch(e){}};
+const keep=()=>{try{localStorage.setItem('fp2-starts',JSON.stringify(starts));localStorage.setItem('fp2-edits',JSON.stringify(edits))}catch(e){}window.changed?.()};
 // Google coordinates may be kept for 30 days. Older ones are deleted until they can be fetched again.
 const DAY=864e5,age=p=>(Date.now()-(p.at||0))/DAY;
 let W=P.filter(p=>p.pid&&(p.la==null||age(p)>30));
@@ -305,9 +306,9 @@ $('setfrom').onclick=async()=>{const v=$('from').value.trim(),say=t=>$('frommsg'
  catch(e){say('Claude couldn’t answer just now. Try again.')}$('setfrom').disabled=false};
 const link=(t,u)=>{const a=el('a',t);a.href=u;a.target='_blank';a.rel='noopener';return a};
 // Setup steps fold away once the map has loaded and there are places; the button brings them back
-let showSetup=false,keyBad=false;
+let showSetup=false,keyBad=false,sharedKey=false;
 let startShown;
-function tidy(){const ready=!!G&&P.length>0&&!keyBad;$('setup').hidden=!ready;$('keybox').hidden=$('importbox').hidden=ready&&!showSetup;
+function tidy(){const ready=!!G&&P.length>0&&!keyBad;$('setup').hidden=!ready;$('importbox').hidden=ready&&!showSetup;$('keybox').hidden=sharedKey||ready&&!showSetup;
  $('setup').textContent=showSetup?'Hide map key and import':'Change map key or import a file';$('setup').setAttribute('aria-expanded',String(!ready||showSetup))}
 $('setup').onclick=()=>{showSetup=!showSetup;tidy()};
 function render(){save();tidy();
@@ -351,7 +352,7 @@ async function askTransitous(a,b,mins,extra){const off=Math.round(a.lo/15),day=s
 // Travel options for a leg: fetched when asked for, and the one you tap drives the schedule and map
 const LABEL={walk:'Walk',drive:'Drive or taxi',train:'Train',bus:'Bus'},GMODE={walk:'walking',drive:'driving',train:'transit',bus:'transit'};
 const chosen=new Map(load('fp-chosen')||[]),opts=new Map();
-const keepChosen=()=>{try{localStorage.setItem('fp-chosen',JSON.stringify([...chosen]))}catch(e){}};
+const keepChosen=()=>{try{localStorage.setItem('fp-chosen',JSON.stringify([...chosen]))}catch(e){}window.changed?.()};
 const isTrain=m=>/RAIL|SUBWAY|TRAM|SUBURBAN|METRO|FUNICULAR/.test(m),isBus=m=>/BUS|COACH/.test(m);
 const inKyoto=p=>p.la>34.85&&p.la<35.15&&p.lo>135.62&&p.lo<135.87;
 const pathKm=pts=>pts.slice(1).reduce((n,q,i)=>n+gap({la:pts[i].lat,lo:pts[i].lng},q.lat,q.lng),0);
@@ -436,7 +437,9 @@ $('fit').onclick=fit;
 window.gm_authFailure=()=>{keyBad=true;tidy();$('keymsg').textContent='Google rejected the key. Check billing, the Maps JavaScript API and the website restriction, then reload.'};
 window.mapReady=async()=>{try{const[a,b]=await Promise.all([google.maps.importLibrary('maps'),google.maps.importLibrary('marker')]);G={Map:a.Map,InfoWindow:a.InfoWindow,Marker:b.AdvancedMarkerElement,Pin:b.PinElement};try{Route=(await google.maps.importLibrary('routes')).Route}catch(e){}$('keymsg').textContent='Google Maps loaded. Import your places to see them.';render();refreshAdded().catch(()=>{})}catch(e){$('keymsg').textContent='Google Maps didn’t load. Reload to try again.'}};
 let asked=false;
-function loadMap(){const k=$('key').value.trim();if(!k||asked)return;asked=true;try{localStorage.setItem('fp-gkey',k)}catch(e){}$('keymsg').textContent='Loading Google Maps…';
+// A key handed out after sign-in is used straight away and never stored in the browser
+function useSharedKey(k){sharedKey=true;tidy();loadMap(k)}
+function loadMap(shared){const k=shared||$('key').value.trim();if(!k||asked)return;asked=true;if(!shared)try{localStorage.setItem('fp-gkey',k)}catch(e){}$('keymsg').textContent='Loading Google Maps…';
  const t=document.createElement('script');t.src=`https://maps.googleapis.com/maps/api/js?key=${encodeURIComponent(k)}&loading=async&callback=mapReady`;t.onerror=()=>{asked=false;t.remove();$('keymsg').textContent='Could not reach Google Maps. Check your connection and try again.'};document.head.append(t)}
 $('loadmap').onclick=()=>{if(asked){try{localStorage.setItem('fp-gkey',$('key').value.trim())}catch(e){}location.reload()}else loadMap()};
 $('forget').onclick=()=>{try{localStorage.removeItem('fp-gkey')}catch(e){}location.reload()};
@@ -456,4 +459,7 @@ for(const i of ['max','stopmax']){const v=load('fp-'+i);if(v)$(i).value=v;$(i).o
 render();loadMap();
 if(W.length)$('keymsg').textContent=`${W.length} added place${W.length>1?'s are':' is'} hidden until the Google map loads and refreshes the location${W.length>1?'s':''}.`;
 (async()=>{try{sample=await window.claude.use('sample')}catch(e){}$('sort').hidden=$('guide').hidden=!sample})();
-</script></body></html>
+</script>
+<script src="config.js"></script>
+<script src="cloud.js"></script>
+</body></html>
