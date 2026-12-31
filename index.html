@@ -186,7 +186,12 @@ const inJapan=p=>p.la>30&&p.la<46&&p.lo>129&&p.lo<146;
 function decode(str,precision){const f=10**precision,out=[];let i=0,la=0,lo=0;const next=()=>{let b,shift=0,r=0;do{b=str.charCodeAt(i++)-63;r|=(b&31)<<shift;shift+=5}while(b>=32);return r&1?~(r>>1):r>>1};
  while(i<str.length){la+=next();lo+=next();out.push({lat:la/f,lng:lo/f})}return out}
 // A weekday-independent estimate: tomorrow at the leg's local time
-async function transitous(a,b,mins){const off=Math.round(a.lo/15),day=new Date(Date.now()+864e5).toISOString().slice(0,10),when=new Date(Date.parse(day+'T00:00:00Z')+(mins-off*60)*6e4).toISOString();
+let queue=Promise.resolve(),pausedUntil=0;
+// One request at a time, spaced out, and none for two minutes after a refusal
+function transitous(a,b,mins){const turn=queue.then(async()=>{if(Date.now()<pausedUntil)throw new Error('the train and bus service isn\u2019t responding, try again in a few minutes');
+  try{return await askTransitous(a,b,mins)}catch(e){pausedUntil=Date.now()+12e4;throw new Error('the train and bus service refused the request')}finally{if(Date.now()>=pausedUntil)await new Promise(r=>setTimeout(r,3500))}});
+ queue=turn.catch(()=>{});return turn}
+async function askTransitous(a,b,mins){const off=Math.round(a.lo/15),day=new Date(Date.now()+864e5).toISOString().slice(0,10),when=new Date(Date.parse(day+'T00:00:00Z')+(mins-off*60)*6e4).toISOString();
  const res=await fetch(`https://api.transitous.org/api/v6/plan?fromPlace=${a.la},${a.lo}&toPlace=${b.la},${b.lo}&time=${when}`);if(!res.ok)throw new Error('Transitous '+res.status);
  return((await res.json()).itineraries||[]).filter(x=>x.legs.some(l=>l.mode!='WALK')).sort((x,y)=>Date.parse(x.endTime)-Date.parse(y.endTime))}
 // Legs where no public transport was found near either end of a long walk
