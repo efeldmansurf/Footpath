@@ -233,11 +233,25 @@ function move(R,from,to){const days=saved(R),old=days[cur];if(from==to||to<0||to
 // Food and drink close to a stop: your own saved spots first, then Google on request. Results aren't stored.
 const near=new Map();let nearOpen='';
 function addAfter(R,n,p){const days=saved(R).map(d=>d.filter(x=>id(x.p)!=id(p))),t=R.days[cur].filter(s=>!s.l&&s.label!='Start')[n],end=t.t+t.len;
- const at=days[cur].findIndex(x=>id(x.p)==id(t.p));days[cur].splice(at+1,0,{p,label:p.k=='coffee'?'Coffee':p.k=='bar'?'Drinks':end<960?'Lunch':'Dinner',len:MIN[p.k]});
+ const at=days[cur].findIndex(x=>id(x.p)==id(t.p));days[cur].splice(at+1,0,{p,label:mealLabel(p.k,end,days[cur]),len:MIN[p.k]});
  nearOpen='';area=Math.max(0,areas().findIndex(a=>a.list.includes(p)));store(R,days)}
 async function findNear(p){const k=id(p);near.set(k,'loading');render();
  try{const Place=await places(),{places:found}=await Place.searchNearby({fields:['id','displayName','location','primaryTypeDisplayName','types','googleMapsURI'],locationRestriction:{center:{lat:p.la,lng:p.lo},radius:400},includedTypes:['restaurant','cafe','coffee_shop','bar'],maxResultCount:8,rankPreference:'POPULARITY',language:'en'});near.set(k,found||[])}
  catch(e){near.set(k,'error')}render()}
+// Slot a saved spot in where it causes the least detour, choosing a sensible time among the near-equal spots
+let added='',spareOpen=false;
+// Only call it lunch or dinner when the time fits and the day doesn't have one yet
+function mealLabel(k,t,day){const l=k=='coffee'?'Coffee':k=='bar'?(t>=1020?'Drinks':'Bar'):t>=660&&t<900?'Lunch':t>=1020?'Dinner':'Food';return day.some(x=>x.label==l)&&k=='restaurant'?'Food':l}
+function addToPlan(R,p){const base=baseOf(areaName),days=saved(R),spots=[],coffee=p.k=='coffee',bar=p.k=='bar';
+ R.days.forEach((day,i)=>{const stops=day.filter(s=>!s.l),first=stops[0]?.label=='Start'?1:0;
+  for(let at=0;at+first<=stops.length;at++){const prev=stops[at+first-1],next=stops[at+first];if(!prev&&!next&&R.days.some(d=>d.length))continue;
+   const extra=prev&&next?km(prev.p,p)+km(p,next.p)-km(prev.p,next.p):prev?km(prev.p,p):next?km(p,next.p):0,when=prev?prev.t+(prev.len||0):toMin($('start').value);
+   const goal=coffee?'Coffee':bar?'Drinks':when<960?'Lunch':'Dinner',taken=days[i].some(x=>x.label==goal);
+   spots.push({i,at,when,label:mealLabel(p.k,when,days[i]),extra,off:Math.abs(when-TARGET[goal])+(taken?600:0),by:[prev,next].filter(Boolean).sort((a,b)=>km(p,a.p)-km(p,b.p))[0]})}});
+ if(!spots.length)return;const least=Math.min(...spots.map(x=>x.extra)),x=spots.filter(x=>x.extra<=least+.6).sort((a,b)=>a.off-b.off)[0];
+ days[x.i].splice(x.at,0,{p,label:x.label,len:MIN[p.k]});cur=x.i;
+ const d=x.by?km(p,x.by.p):0;added=`Added ${p.n} to Day ${x.i+1} at ${hm(x.when+(x.at?Math.round(km(x.by.p,p)*12.5):0))}${x.by?`, near ${x.by.p.n} (about ${Math.max(1,Math.round(d*12.5))} min walk${d>1.6?'. It isn’t close to anything else in your plan':''})`:''}.`;
+ store(R,days)}
 function nearby(R,p,n){const box=el('div'),line=(name,sub,url,add)=>{const row=el('div',null,'row'),info=el('span',name,'g'),small=el('small',sub),b=el('button','Add here');small.style.display='block';info.append(small);if(url)info.append(link('See in Google Maps',url));b.setAttribute('aria-label','Add '+name+' after '+p.n);b.onclick=add;row.append(info,b);box.append(row)};
  const walk=q=>`about ${Math.max(1,Math.round(km(p,q)*12.5))} min walk`,planned=new Set(R.days.flat().filter(s=>!s.l).map(s=>id(s.p)));
  const mine=Q.filter(q=>FOOD.includes(q.k)&&!planned.has(id(q))&&km(p,q)<=.8).sort((a,b)=>km(p,a)-km(p,b));
@@ -306,7 +320,7 @@ function render(){save();tidy();
  $('from').value=starts[areaName]?.n||'';$('from').placeholder=`Hotel, station or address for ${areaName||'this city'}`;
  if(areaName!==startShown){startShown=areaName;$('frommsg').textContent=starts[areaName]?`Every ${areaName} day starts at ${starts[areaName].n}.`:''}
  const R=plan();$('reset').hidden=!R.edited;cur=Math.min(cur,R.days.length-1);
- $('tabs').replaceChildren(...R.days.map((_,i)=>{const b=el('button','Day '+(i+1),i==cur?'on':'');b.onclick=()=>{cur=i;open='';sel=-1;render()};return b}));
+ $('tabs').replaceChildren(...R.days.map((_,i)=>{const b=el('button','Day '+(i+1),i==cur?'on':'');b.onclick=()=>{cur=i;open='';sel=-1;added='';render()};return b}));
  const d=R.days[cur],stops=d.filter(s=>!s.l);
  const late=d.length&&d.at(-1).t+(d.at(-1).len||0)>toMin($('end').value);
  $('sum').textContent=stops.length?`${stops.filter(s=>s.label!='Start').length} stops${late?', running past your end time':''}, about ${d.filter(s=>s.l&&!s.l.ride).reduce((a,s)=>a+s.l.d,0).toFixed(1)} km on foot.`:'Nothing planned yet. Import a map with places in it.';
@@ -314,7 +328,9 @@ function render(){save();tidy();
  $('day').replaceChildren(...d.map(s=>{const e=el('div',null,'item'+(s.l?' leg':FOOD.includes(s.p.k)?' food':''));if(s.l)e.append(`${hm(s.t)} · ${s.l.mode?LABEL[s.l.mode]:s.l.taxi?'Taxi':s.l.ride?'Transit':'Walk'} about ${s.l.m} min `,link('Directions',`https://www.google.com/maps/dir/?api=1&origin=${s.a.la},${s.a.lo}&destination=${s.p.la},${s.p.lo}&travelmode=${s.l.mode?GMODE[s.l.mode]:s.l.taxi?'driving':s.l.ride?'transit':'walking'}`),optionTools(s.a,s.p,s.t));else e.append(el('b',`${hm(s.t)} · ${s.label=='Start'?'★ ':''}${s.label}: ${s.p.n}`),el('br'),el('small',s.label=='Start'?'':s.len+' min '));if(!s.l&&s.label!='Start'){const n=stops.filter(x=>x.label!='Start').indexOf(s);e.classList.add('tile');e.dataset.n=n;e.prepend(dragHandle(R,e,n));
  if(s.pin){const u=el('button','Unpin');u.onclick=()=>{const days=saved(R);days[cur][n].pin=false;days[cur]=optimise(days[cur]);store(R,days)};e.append(el('small','Pinned here '),u,' ')}
  const b=el('button',open==id(s.p)?'Cancel':'Delete and replace');b.onclick=()=>{open=open==id(s.p)?'':id(s.p);render()};e.append(b);if(open==id(s.p))e.append(chooser(R,s.p));const k=id(s.p),f=el('button',nearOpen==k?'Hide food and drinks':meals[k]?`Find ${meals[k]} nearby`:'Food and drinks nearby',meals[k]?'on':'');f.onclick=()=>{nearOpen=nearOpen==k?'':k;render()};e.append(' ',f);if(nearOpen==k)e.append(nearby(R,s.p,n))}return e}));
- for(const[t,l]of[['Didn’t fit (add a day or end later)',R.left],['Other restaurants, coffee and bars',R.spare]])if(l.length){const x=el('details');x.append(el('summary',`${t} (${l.length})`),el('p',l.map(p=>p.n).join(', ')));$('day').append(x)}
+ if(R.left.length){const x=el('details');x.append(el('summary',`Didn’t fit (add a day or end later) (${R.left.length})`),el('p',R.left.map(p=>p.n).join(', ')));$('day').append(x)}
+ if(R.spare.length){const x=el('details');x.open=spareOpen;x.ontoggle=()=>spareOpen=x.open;x.append(el('summary',`Other restaurants, coffee and bars (${R.spare.length})`),...R.spare.map(p=>{const row=el('div',null,'row'),info=el('span',p.n,'g'),kind=el('small',p.k=='coffee'?'Coffee':p.k=='bar'?'Bar':'Restaurant'),b=el('button','Add');kind.style.display='block';info.append(kind);b.setAttribute('aria-label','Add '+p.n+' to the plan');b.onclick=()=>addToPlan(R,p);row.append(info,b);return row}));$('day').append(x)}
+ if(added){const m=el('p',added);m.setAttribute('role','status');$('day').prepend(m)}
  $('info').replaceChildren(...info.map(t=>el('p',t)));draw(stops)}
 let map,G,info_,drawn=[],bounds,shown='',Route,routeRun=0;const routes=new Map();
 // Each leg starts as a dashed line and is replaced by Google's route when one comes back
