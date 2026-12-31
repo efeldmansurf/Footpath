@@ -28,7 +28,7 @@ summary{padding:8px 0;font-weight:700}label input{display:block}svg{width:100%;b
 <div class="row"><label>Days<input type="number" id="days" value="3" min="1" max="14" style="width:70px"></label><label>Start<input type="time" id="start" value="09:00"></label><label>End<input type="time" id="end" value="20:30"></label><label>Longest walk (min)<input type="number" id="max" value="25" style="width:90px"></label></div>
 <div class="row"><input id="from" class="g" list="names" placeholder="Start from: hotel, station or address" aria-label="Starting location"><datalist id="names"></datalist><button id="setfrom">Set start</button></div>
 <p id="frommsg" role="status"></p>
-<div class="row" id="tabs"></div><button id="reset" hidden>Undo my changes to this area</button><p id="sum"></p><div id="mapbox" hidden><div id="map" role="region" aria-label="Google map of this day’s stops"></div><div class="row"><button id="fit">Show all stops</button></div><div class="row" id="gm"></div></div><div id="day"></div>
+<div class="row" id="tabs"></div><button id="reset" hidden>Undo my changes to this area</button><p id="sum"></p><div id="mapbox" hidden><div id="map" role="region" aria-label="Google map of this day’s stops"></div><div class="row"><button id="fit">Show all stops</button></div><p id="routemsg" role="status"></p><small>Solid lines are Google routes (green walking, purple transit). Dashed lines only join stops. Walking routes are in beta and may miss sidewalks or footpaths.</small><div class="row" id="gm"></div></div><div id="day"></div>
 <small>Order and travel times are estimates from straight-line distance. Opening hours aren’t included, so check them. Directions links show current routes and departures.</small>
 <h2>See your stops on Google Maps</h2>
 <p>Download this area’s plan, then on a computer open Google My Maps, create a map, choose <b>Import</b> and pick the file. Use Latitude and Longitude for position and Name for titles.</p>
@@ -156,7 +156,18 @@ function render(){save();
  $('day').replaceChildren(...d.map(s=>{const e=el('div',null,'item'+(s.l?' leg':s.p.k=='food'?' food':''));if(s.l)e.append(`${hm(s.t)} · ${s.l.ride?'Transit':'Walk'} about ${s.l.m} min `,link('Directions',`https://www.google.com/maps/dir/?api=1&origin=${s.a.la},${s.a.lo}&destination=${s.p.la},${s.p.lo}&travelmode=${s.l.ride?'transit':'walking'}`));else e.append(el('b',`${hm(s.t)} · ${s.label}: ${s.p.n}`),el('br'),el('small',s.label=='Start'?'':s.len+' min '));if(!s.l&&s.label!='Start'){const b=el('button',open==id(s.p)?'Cancel':'Delete and replace');b.onclick=()=>{open=open==id(s.p)?'':id(s.p);render()};e.append(b);if(open==id(s.p))e.append(chooser(R,s.p))}return e}));
  for(const[t,l]of[['Didn’t fit (add a day or end later)',R.left],['Other food spots',R.spare]])if(l.length){const x=el('details');x.append(el('summary',`${t} (${l.length})`),el('p',l.map(p=>p.n).join(', ')));$('day').append(x)}
  $('info').replaceChildren(...info.map(t=>el('p',t)));draw(stops)}
-let map,G,info_,drawn=[],bounds,shown='';
+let map,G,info_,drawn=[],bounds,shown='',Route,routeRun=0;const routes=new Map();
+// Each leg starts as a dashed line and is replaced by Google's route when one comes back
+function drawRoutes(stops){const run=++routeRun;let pending=0,missing=0,failed='';const note=t=>$('routemsg').textContent=t;note('');
+ stops.slice(1).forEach(async(s,i)=>{const a=stops[i].p,b=s.p,from={lat:a.la,lng:a.lo},to={lat:b.la,lng:b.lo},mode=leg(a,b).ride?'TRANSIT':'WALKING',key=[a.la,a.lo,b.la,b.lo,mode].join();
+  const dash=new google.maps.Polyline({map,path:[from,to],strokeOpacity:0,icons:[{icon:{path:'M 0,-1 0,1',strokeColor:'#0b6e5f',strokeOpacity:1,scale:3},offset:'0',repeat:'14px'}]});drawn.push(dash);
+  if(!Route){note('Routes didn\u2019t load, so dashed lines show stop order only.');return}pending++;
+  try{if(!routes.has(key))routes.set(key,Route.computeRoutes({origin:from,destination:to,travelMode:mode,fields:['path']}));
+   const r=(await routes.get(key)).routes?.[0];if(run!=routeRun)return;
+   if(r){dash.setMap(null);for(const line of r.createPolylines()){line.setOptions({strokeColor:mode=='TRANSIT'?'#7a3db8':'#0b6e5f',strokeWeight:4});line.setMap(map);drawn.push(line)}}else missing++}
+  catch(e){routes.delete(key);failed=e.message||'request failed'}
+  if(run!=routeRun||--pending)return;
+  note(failed?`Google couldn\u2019t return routes: ${failed}. Check that Routes API is enabled and allowed for your key.`:missing?`${missing} leg${missing>1?'s have':' has'} no Google route here (shown dashed). Tap Directions in the schedule instead.`:'')})}
 function draw(stops){$('mapbox').hidden=!stops.length||!G;$('gm').replaceChildren();if(!stops.length){shown='';return}
  const url=p=>p.la+','+p.lo;
  for(let i=0;i<stops.length;i+=4){const part=stops.slice(i,i+5).map(s=>s.p);if(i&&part.length<2)break;
@@ -166,7 +177,7 @@ function draw(stops){$('mapbox').hidden=!stops.length||!G;$('gm').replaceChildre
  if(!map){map=new G.Map($('map'),{center:{lat:35.68,lng:139.76},zoom:12,mapId:'DEMO_MAP_ID',gestureHandling:'cooperative'});info_=new G.InfoWindow()}
  drawn.forEach(o=>o.setMap?o.setMap(null):o.map=null);drawn=[];info_.close();bounds=new google.maps.LatLngBounds();
  const path=stops.map(s=>({lat:s.p.la,lng:s.p.lo}));
- drawn.push(new google.maps.Polyline({map,path,strokeColor:'#0b6e5f',strokeWeight:3}));
+ drawRoutes(stops);
  stops.forEach((s,i)=>{const pin=new G.Pin({glyphText:String(i+1),background:'#f2b705',borderColor:'#17302e',glyphColor:'#17302e'}),m=new G.Marker({map,position:path[i],title:s.p.n,gmpClickable:true,content:pin});
   m.addEventListener('gmp-click',()=>{const box=el('div');box.append(el('b',`${i+1}. ${s.p.n}`),el('br'),`${s.label} at ${hm(s.t)}. `,link('Open in Google Maps',`https://www.google.com/maps/search/?api=1&query=${url(s.p)}`));info_.setContent(box);info_.open({map,anchor:m})});
   drawn.push(m);bounds.extend(path[i])});
@@ -174,7 +185,7 @@ function draw(stops){$('mapbox').hidden=!stops.length||!G;$('gm').replaceChildre
 const fit=()=>{map.fitBounds(bounds,40);if(drawn.length<3)map.setZoom(15)};
 $('fit').onclick=fit;
 window.gm_authFailure=()=>{$('keymsg').textContent='Google rejected the key. Check billing, the Maps JavaScript API and the website restriction, then reload.'};
-window.mapReady=async()=>{try{const[a,b]=await Promise.all([google.maps.importLibrary('maps'),google.maps.importLibrary('marker')]);G={Map:a.Map,InfoWindow:a.InfoWindow,Marker:b.AdvancedMarkerElement,Pin:b.PinElement};$('keymsg').textContent='Google Maps loaded. Import your places to see them.';render()}catch(e){$('keymsg').textContent='Google Maps didn’t load. Reload to try again.'}};
+window.mapReady=async()=>{try{const[a,b]=await Promise.all([google.maps.importLibrary('maps'),google.maps.importLibrary('marker')]);G={Map:a.Map,InfoWindow:a.InfoWindow,Marker:b.AdvancedMarkerElement,Pin:b.PinElement};try{Route=(await google.maps.importLibrary('routes')).Route}catch(e){}$('keymsg').textContent='Google Maps loaded. Import your places to see them.';render()}catch(e){$('keymsg').textContent='Google Maps didn’t load. Reload to try again.'}};
 let asked=false;
 function loadMap(){const k=$('key').value.trim();if(!k||asked)return;asked=true;try{localStorage.setItem('fp-gkey',k)}catch(e){}$('keymsg').textContent='Loading Google Maps…';
  const t=document.createElement('script');t.src=`https://maps.googleapis.com/maps/api/js?key=${encodeURIComponent(k)}&loading=async&callback=mapReady`;t.onerror=()=>{asked=false;t.remove();$('keymsg').textContent='Could not reach Google Maps. Check your connection and try again.'};document.head.append(t)}
